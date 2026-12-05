@@ -48,7 +48,7 @@ function setupPin(fromOnboarding) {
           if (p1 !== p2) { toast('PINs stimmen nicht überein', 'x'); setupPin(fromOnboarding); return; }
           const salt = crypto.getRandomValues(new Uint8Array(16)); KEY = await deriveKey(p1, salt);
           META.pin = { salt: b64(salt), check: await encJSON(KEY, 'nethub-ok'), len: 6 }; META.bio = null; await DB.del('kv', 'biokey');
-          await saveMeta(); if (!S) S = seed(); await DB.put('kv', 'main', { enc: await encJSON(KEY, S) });
+          await saveMeta(); if (!S) S = migrate(emptyData()); await DB.put('kv', 'main', { enc: await encJSON(KEY, S) });
           toast('PIN eingerichtet – Daten verschlüsselt', 'lock');
           if (fromOnboarding) startApp(); else { hideGate(); commit(); }
         }
@@ -86,7 +86,7 @@ async function bioUnlock() {
   } catch { toast('Biometrische Anmeldung fehlgeschlagen', 'x'); }
 }
 async function unlockWithKey(k) {
-  const m = await DB.get('kv', 'main'); const data = m?.enc ? await decJSON(k, m.enc) : m?.plain || seed();
+  const m = await DB.get('kv', 'main'); const data = m?.enc ? await decJSON(k, m.enc) : m?.plain || emptyData();
   KEY = k; S = migrate(data); await startApp();
 }
 function lockScreen() {
@@ -111,7 +111,7 @@ async function lockNow() {
 /* =================== Start =================== */
 async function loadFiles() { try { const keys = await DB.keys('files'); for (const k of keys) if (!FILES.has(k)) { const b = await DB.get('files', k); if (b) FILES.set(k, URL.createObjectURL(b)); } } catch (e) { console.warn(e); } }
 async function startApp() {
-  if (!S) { const m = await DB.get('kv', 'main'); S = m?.plain ? migrate(m.plain) : seed(); }
+  if (!S) { const m = await DB.get('kv', 'main'); S = migrate(m?.plain || emptyData()); }
   if (!(await DB.get('kv', 'main'))) save();
   await loadFiles();
   hideGate(); window._pinKey = null;
@@ -140,6 +140,7 @@ addEventListener('pagehide', () => { if (PL) persistPos(); });
 
 (async function boot() {
   try { await DB.open(); } catch (e) { document.body.innerHTML = '<p style="padding:40px;color:#fff;font-family:sans-serif">IndexedDB ist nicht verfügbar (z. B. im privaten Safari-Fenster). Bitte normal öffnen.</p>'; return; }
+  initHistoryGuard();
   META = (await DB.get('kv', 'meta')) || {};
   if (!META.ageOk) return ageGate();
   if (META.pin) return lockScreen();

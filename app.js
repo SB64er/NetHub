@@ -1,9 +1,9 @@
 'use strict';
 /* =========================================================
-   Nethub – Private Media Hub · Prototyp
+   Nethub – Private Media Hub · Version 1.0
    Lokal, ohne Tracking. Daten in IndexedDB (optional AES-GCM).
    ========================================================= */
-const VERSION = '0.9.0-prototype';
+const VERSION = '1.0.0';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-5);
@@ -93,7 +93,7 @@ const IC = {
 };
 const ic = (n, s = 20, extra = '') => `<svg class="i" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ${extra}>${IC[n] || ''}</svg>`;
 
-/* ---------- neutrale Platzhalter-Grafiken ---------- */
+/* ---------- neutrale Ersatz-Grafiken (wenn kein eigenes Bild vorhanden) ---------- */
 const PAL = [['#7c3aed','#db2777'],['#4f46e5','#06b6d4'],['#9333ea','#f59e0b'],['#0ea5e9','#8b5cf6'],['#be185d','#7c3aed'],['#059669','#3b82f6'],['#f43f5e','#f97316'],['#6366f1','#a855f7'],['#0f766e','#a3e635'],['#1d4ed8','#f472b6']];
 const hash = s => { let h = 2166136261; for (const c of String(s)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return Math.abs(h); };
 const artCache = new Map();
@@ -183,6 +183,29 @@ const allTags = () => uniq([...S.videos, ...S.images, ...S.performers].flatMap(x
 const allCats = () => uniq(S.videos.flatMap(v => v.categories || [])).sort();
 const siteColor = s => PAL[hash(s.url) % PAL.length];
 const isDirectVideo = u => /\.(mp4|webm|m4v|mov|ogv|ogg|m3u8)(\?|#|$)/i.test(u || '') || /^blob:|^data:video/.test(u || '');
+/* Videoplattformen: Seiten-URL -> einbettbarer Player */
+function embedUrl(u) {
+  let m;
+  try {
+    const x = new URL(u), h = x.hostname.replace(/^(www\.|m\.)/, '');
+    if (h === 'youtube.com' && x.pathname === '/watch' && (m = x.searchParams.get('v'))) return 'https://www.youtube-nocookie.com/embed/' + m + (x.searchParams.get('t') ? '?start=' + parseInt(x.searchParams.get('t')) : '');
+    if (h === 'youtube.com' && (m = x.pathname.match(/^\/(shorts|live)\/([\w-]+)/))) return 'https://www.youtube-nocookie.com/embed/' + m[2];
+    if (h === 'youtu.be' && (m = x.pathname.match(/^\/([\w-]+)/))) return 'https://www.youtube-nocookie.com/embed/' + m[1];
+    if (h === 'vimeo.com' && (m = x.pathname.match(/^\/(\d+)/))) return 'https://player.vimeo.com/video/' + m[1];
+    if (h === 'dailymotion.com' && (m = x.pathname.match(/^\/video\/([\w]+)/))) return 'https://www.dailymotion.com/embed/video/' + m[1];
+    if (h === 'dai.ly' && (m = x.pathname.match(/^\/([\w]+)/))) return 'https://www.dailymotion.com/embed/video/' + m[1];
+  } catch { }
+  return '';
+}
+/* Seiten, die nachweislich keine Einbettung (X-Frame-Options / CSP frame-ancestors) erlauben */
+const FRAME_BLOCKED = ['google.', 'youtube.com', 'facebook.com', 'instagram.com', 'x.com', 'twitter.com', 'reddit.com', 'tiktok.com', 'github.com', 'linkedin.com', 'amazon.', 'netflix.com', 'paypal.com', 'twitch.tv', 'pinterest.', 'discord.com', 'whatsapp.com', 'spotify.com', 'duckduckgo.com', 'chatgpt.com', 'apple.com', 'icloud.com', 'microsoft.com', 'live.com', 'onlyfans.com'];
+function frameBlocked(u) {
+  if (!u || embedUrl(u)) return false;
+  let h; try { const x = new URL(u); h = x.hostname.replace(/^www\./, ''); if (/^(www\.)?google\./.test(x.hostname) && x.searchParams.get('igu') === '1') return false; } catch { return false; }
+  if ((S?.settings?.frameOk || []).includes(h)) return false;
+  if ((S?.settings?.extHosts || []).includes(h)) return true;
+  return FRAME_BLOCKED.some(b => b.endsWith('.') ? (h.startsWith(b) || h.includes('.' + b)) : (h === b || h.endsWith('.' + b)));
+}
 const starStr = n => '★'.repeat(n || 0) + '☆'.repeat(5 - (n || 0));
 
 function colItems(c) {
@@ -208,91 +231,57 @@ function itemThumb(it) { const o = resolveItem(it); if (!o) return art('x'); ret
 function colCover(c) { if (c.cover) return c.cover; const its = colItems(c); return its.length ? itemThumb(its[0]) : art(c.id, 600, 450); }
 const KIND_DE = { video: 'Video', image: 'Bild', performer: 'Profil', site: 'Webseite' };
 const CTYPE_DE = { videos: 'Videos', images: 'Bilder', performers: 'Darstellerinnen', sites: 'Webseiten', links: 'Links', mixed: 'Gemischt', playlist: 'Wiedergabeliste' };
-/* ---------- Demo-Daten (fiktiv, nicht explizit) ---------- */
-function seed() {
-  const t = now();
-  const names = [
-    ['Aria Vale', ['Aria V.'], ['Editorial', 'Fashion'], 'Paris'], ['Luna Reyes', ['Luna R.', 'LunaRey'], ['Fitness', 'Lifestyle'], 'Barcelona'],
-    ['Mila Storm', ['M. Storm'], ['Editorial', 'Portrait'], 'Berlin'], ['Nova Lane', [], ['Reise', 'Vlog'], 'Lissabon'],
-    ['Sienna Brooks', ['Sienna B.'], ['Fashion', 'Runway'], 'Mailand'], ['Jade Morrow', ['JM'], ['Studio', 'Portrait'], 'London'],
-    ['Elle Navarro', [], ['Lifestyle', 'Interview'], 'Madrid'], ['Kira Bloom', ['Kira B.'], ['Fashion', 'Reise'], 'Wien'],
-  ];
-  const performers = names.map(([name, aliases, tags, city], i) => ({
-    id: 'p' + (i + 1), name, aliases, tags, fav: i < 4, rating: [5, 4, 5, 3, 4, 4, 3, 5][i],
-    desc: `${name} ist ein fiktives Beispielprofil für den Prototyp. Schwerpunkt: ${tags.join(' & ')}. Alle Angaben sind Platzhalter.`,
-    bio: [['Aktiv seit', String(2015 + i % 7)], ['Basis', city + ' (fiktiv)'], ['Schwerpunkt', tags.join(', ')], ['Agentur', 'Beispiel Agency']],
-    website: 'https://example.com/' + name.split(' ')[0].toLowerCase(),
-    socials: [{ label: 'Instagram', url: 'https://example.com/ig/' + name.split(' ')[0].toLowerCase() }, { label: 'X / Twitter', url: 'https://example.com/x/' + name.split(' ')[0].toLowerCase() }],
-    links: [{ label: 'Interview (Magazin)', url: 'https://example.org/interview-' + (i + 1) }],
-    notes: i === 0 ? 'Neue Kampagne im Frühjahr angekündigt.' : '', added: t - (40 - i) * DAY,
-  }));
-  const vt = [
-    ['Golden Hour Shooting', ['Shooting'], ['Outdoor', 'Sunset'], ['p1'], 1460, 'Offizielle Webseite', 'Shootings/2025'],
-    ['Behind the Scenes – Studio 4', ['Behind the Scenes'], ['Studio', 'Making-of'], ['p3', 'p6'], 905, 'Offizielle Webseite', 'Shootings'],
-    ['Interview: Karriere & Alltag', ['Interview'], ['Talk'], ['p7'], 2280, 'Podcast', 'Interviews'],
-    ['Beach Editorial Lissabon', ['Shooting', 'Reise'], ['Outdoor', 'Beach'], ['p4', 'p8'], 1320, 'Offizielle Webseite', 'Reisen'],
-    ['Fashion Week Recap', ['Fashion'], ['Runway', 'Event'], ['p5', 'p1'], 1785, 'Fansite (lizenziert)', ''],
-    ['Portrait Session Monochrom', ['Shooting'], ['Studio', 'Schwarzweiss'], ['p3'], 640, 'Eigene Datei', 'Shootings/2025'],
-    ['Q&A mit der Community', ['Vlog', 'Interview'], ['Talk', 'Community'], ['p2'], 1510, 'Offizielle Webseite', 'Interviews'],
-    ['Roadtrip Kalifornien', ['Reise', 'Vlog'], ['Outdoor', 'Roadtrip'], ['p4'], 2410, 'Offizielle Webseite', 'Reisen'],
-    ['Lookbook Herbst', ['Fashion'], ['Lookbook', 'Herbst'], ['p8', 'p5'], 520, 'Offizielle Webseite', ''],
-    ['Making-of Kampagne', ['Behind the Scenes'], ['Making-of', 'Kampagne'], ['p1', 'p6'], 1140, 'Offizielle Webseite', 'Shootings'],
-    ['Night City Walk', ['Vlog'], ['Nacht', 'City'], ['p2', 'p7'], 980, 'Eigene Datei', ''],
-    ['Fitness Routine am Morgen', ['Lifestyle'], ['Fitness', 'Routine'], ['p2'], 1260, 'Offizielle Webseite', ''],
-    ['Studio Lighting Breakdown', ['Behind the Scenes'], ['Studio', 'Licht'], ['p6'], 1690, 'Offizielle Webseite', 'Shootings'],
-    ['Podcast Folge 12', ['Interview'], ['Talk', 'Podcast'], ['p5', 'p7'], 3120, 'Podcast', 'Interviews'],
-    ['Lookbook Herbst', ['Fashion'], ['Lookbook'], ['p8'], 520, 'Fansite (lizenziert)', ''],
-  ];
-  const videos = vt.map(([title, categories, tags, perfs, duration, source, folder], i) => ({
-    id: 'v' + (i + 1), title, categories, tags, performers: perfs, duration, source, folder,
-    src: i === 8 || i === 14 ? 'https://example.com/videos/lookbook-herbst.mp4' : '',
-    desc: 'Nicht explizites Beispielmedium (Platzhalter). Beschreibung und Metadaten sind frei editierbar.',
-    rating: [5, 4, 3, 5, 4, 4, 3, 5, 4, 4, 3, 3, 4, 5, 2][i], notes: i === 0 ? 'Lieblingsszene ab 12:30.' : '',
-    fav: [0, 3, 5, 7, 9, 13].includes(i), added: t - (i * 2.3 + 1) * DAY,
-    lastViewed: i < 7 ? t - (i * 5 + 1) * 3600e3 : null,
-    progress: [0.42, 0.75, 0.1, 0, 0.55, 1, 0.3][i] != null ? Math.floor(duration * [0.42, 0.75, 0.1, 0, 0.55, 1, 0.3][i]) : 0,
-    markers: i === 0 ? [{ t: 750, label: 'Lieblingsszene' }, { t: 1100, label: 'Outfitwechsel' }] : [],
-    subs: null,
-  }));
-  const albums = ['Editorial', 'Reisen', 'Studio', 'Events'];
-  const images = Array.from({ length: 20 }, (_, i) => ({
-    id: 'i' + (i + 1), title: 'Motiv ' + String(i + 1).padStart(2, '0'), src: '', album: albums[i % 4],
-    performers: [performers[i % 8].id], tags: [albums[i % 4], i % 3 ? 'Portrait' : 'Landschaft'], fav: i % 5 === 0, added: t - i * DAY,
-  }));
-  const sites = [
-    { id: 's1', title: 'Wikipedia', url: 'https://de.m.wikipedia.org', fav: true, folder: 'Info' },
-    { id: 's2', title: 'Example', url: 'https://example.com', fav: true, folder: '' },
-    { id: 's3', title: 'Internet Archive', url: 'https://archive.org', fav: true, folder: 'Medien' },
-    { id: 's4', title: 'Vimeo', url: 'https://vimeo.com', fav: true, folder: 'Medien' },
-    { id: 's5', title: 'DuckDuckGo', url: 'https://duckduckgo.com', fav: false, folder: 'Suche' },
-    { id: 's6', title: 'Example Org', url: 'https://example.org', fav: false, folder: '' },
-  ].map(s => ({ ...s, added: t, notes: '' }));
-  const collections = [
-    { id: 'c1', name: 'Lieblings-Shootings', type: 'videos', desc: 'Die besten Editorial- und Studio-Sets.', items: ['v1', 'v4', 'v6', 'v10'].map(id => ({ kind: 'video', id, at: t })), sort: 'manual' },
-    { id: 'c2', name: 'Abendprogramm', type: 'playlist', desc: 'Wiedergabeliste für entspannte Abende.', items: ['v3', 'v7', 'v11', 'v14'].map(id => ({ kind: 'video', id, at: t })), sort: 'manual' },
-    { id: 'c3', name: 'Reise-Inspiration', type: 'mixed', desc: 'Videos, Bilder und Seiten rund ums Reisen.', items: [{ kind: 'video', id: 'v4' }, { kind: 'video', id: 'v8' }, { kind: 'image', id: 'i2' }, { kind: 'image', id: 'i6' }, { kind: 'site', id: 's3' }, { kind: 'performer', id: 'p4' }].map(x => ({ ...x, at: t })), sort: 'manual' },
-    { id: 'c4', name: 'Top-Profile', type: 'performers', desc: '', items: ['p1', 'p3', 'p8'].map(id => ({ kind: 'performer', id, at: t })), sort: 'title' },
-    { id: 'c5', name: 'Top bewertet', type: 'videos', desc: 'Intelligente Sammlung: alle Videos mit 5 Sternen.', smart: { minRating: 5 }, items: [] },
-    { id: 'c6', name: 'Noch nicht gesehen', type: 'videos', desc: 'Intelligente Sammlung: ungesehene Videos.', smart: { unwatched: true }, items: [] },
-  ];
+/* ---------- Datenmodell: leerer Start, Migration ---------- */
+const SEARCH_ENGINES = [
+  ['https://www.google.com/search?igu=1&q=', 'Google', 'Ergebnisse direkt in der App'],
+  ['https://www.bing.com/search?q=', 'Bing', ''],
+  ['https://www.startpage.com/do/search?q=', 'Startpage', 'Datenschutzfreundlich'],
+  ['https://www.ecosia.org/search?q=', 'Ecosia', ''],
+  ['https://duckduckgo.com/?q=', 'DuckDuckGo', 'Öffnet extern – erlaubt keine Einbettung'],
+];
+function emptyData() {
   return {
-    v: 1, videos, performers, images, sites, collections,
-    folders: ['Shootings', 'Shootings/2025', 'Interviews', 'Reisen'],
-    history: [{ url: 'https://de.m.wikipedia.org', title: 'Wikipedia', t: t - 3600e3 }],
-    searches: ['Studio', 'Lookbook'], savedSearches: [{ q: 'Reise', type: 'all' }],
-    tabs: [{ id: 'tb1', url: '', title: 'Startseite', stack: [''], pos: 0 }], activeTab: 'tb1',
+    v: 2, videos: [], performers: [], images: [], sites: [], collections: [], folders: [],
+    history: [], searches: [], savedSearches: [],
+    tabs: [{ id: 'tb' + uid(), url: '', title: 'Startseite', stack: [''], pos: 0 }], activeTab: null,
     settings: {
       name: '', historyOn: true, privateDefault: false, autolock: 5, discreet: false, discreetName: 'Notizen',
       home: ['continue', 'recent', 'favSites', 'saved', 'favPerf', 'collections', 'playlists', 'quick', 'newest', 'topRated'].map(id => ({ id, on: !['newest', 'topRated'].includes(id) })),
-      searchEngine: 'https://duckduckgo.com/?q=',
+      searchEngine: SEARCH_ENGINES[0][0], extHosts: [], frameOk: [],
     },
   };
 }
+/* Entfernt die Beispieldaten des Prototyps (feste IDs wie v1, p3, s2 …). Eigene Einträge haben zufällige IDs und bleiben erhalten. */
+function purgePrototypeData(s) {
+  const demo = (pfx, n) => new Set(Array.from({ length: n }, (_, i) => pfx + (i + 1)));
+  const D = { video: demo('v', 15), performer: demo('p', 8), image: demo('i', 20), site: demo('s', 6) }, DC = demo('c', 6);
+  s.videos = (s.videos || []).filter(x => !D.video.has(x.id));
+  s.performers = (s.performers || []).filter(x => !D.performer.has(x.id));
+  s.images = (s.images || []).filter(x => !D.image.has(x.id));
+  s.sites = (s.sites || []).filter(x => !D.site.has(x.id));
+  s.collections = (s.collections || []).filter(c => !DC.has(c.id));
+  s.collections.forEach(c => c.items = (c.items || []).filter(it => !D[it.kind]?.has(it.id)));
+  [...s.videos, ...s.images].forEach(x => x.performers = (x.performers || []).filter(p => !D.performer.has(p)));
+  const used = new Set(s.videos.map(v => v.folder).filter(Boolean));
+  s.folders = (s.folders || []).filter(f => !['Shootings', 'Shootings/2025', 'Interviews', 'Reisen'].includes(f) || [...used].some(u => u === f || u.startsWith(f + '/')));
+  s.searches = (s.searches || []).filter(q => !['Studio', 'Lookbook'].includes(q));
+  s.savedSearches = (s.savedSearches || []).filter(q => q.q !== 'Reise');
+  s.history = (s.history || []).filter(h => !(h.url === 'https://de.m.wikipedia.org' && h.title === 'Wikipedia'));
+  return s;
+}
 function migrate(s) {
-  const d = seed();
+  if (!s.v || s.v < 2) {
+    purgePrototypeData(s);
+    if (s.settings?.searchEngine === 'https://duckduckgo.com/?q=') s.settings.searchEngine = SEARCH_ENGINES[0][0];
+    s.v = 2;
+  }
+  const d = emptyData();
   for (const k of Object.keys(d)) if (s[k] == null) s[k] = d[k];
+  s.settings = s.settings || {};
   for (const k of Object.keys(d.settings)) if (s.settings[k] == null) s.settings[k] = d.settings[k];
   for (const id of Object.keys(HOME_SECTIONS)) if (!s.settings.home.find(h => h.id === id)) s.settings.home.push({ id, on: false });
+  if (!Array.isArray(s.tabs) || !s.tabs.length) s.tabs = d.tabs;
+  if (!s.tabs.find(t => t.id === s.activeTab)) s.activeTab = s.tabs[0].id;
   return s;
 }
 /* =================== Navigation =================== */
@@ -404,8 +393,20 @@ function viewHome() {
   let html = header(name ? 'Hallo, ' + esc(name) : 'Home', `<button class="ib" onclick="openSearch()">${ic('search', 19)}</button><button class="ib" onclick="homeCustomize()">${ic('settings', 18)}</button>`, greet);
   if (heroV) html += `<div class="hero fade-in" onclick="playVideo('${heroV.id}')"><img src="${thumbOf(heroV)}" alt=""><div class="hc"><div class="k">${pct(heroV) > 0 && pct(heroV) < 95 ? 'Weiterschauen' : 'Empfohlen'}</div><h3>${esc(heroV.title)}</h3><div class="m">${esc(perfNames(heroV))} · ${fmtT(heroV.duration)}${pct(heroV) > 0 && pct(heroV) < 95 ? ' · noch ' + fmtT(heroV.duration - heroV.progress) : ''}</div>
     <div class="brow"><button class="btn wh" onclick="event.stopPropagation();playVideo('${heroV.id}')">${ic('play', 16)}${pct(heroV) > 0 && pct(heroV) < 95 ? 'Fortsetzen' : 'Abspielen'}</button><button class="btn glass" onclick="event.stopPropagation();openVideo('${heroV.id}')">${ic('info', 16)}Details</button></div></div></div>`;
+  if (!S.videos.length && !S.images.length && !S.sites.length && !S.performers.length) html += welcome();
   for (const s of S.settings.home.filter(x => x.on)) html += homeSection(s.id, cont);
   return html + '<div class="sp16"></div>';
+}
+function welcome() {
+  return `<div class="welcome fade-in"><div class="logo">${ic('layers', 26)}</div><h3>Willkommen bei ${esc(appName())}</h3>
+    <p>Deine Bibliothek ist noch leer. Alles, was du hinzufügst, bleibt ausschliesslich auf diesem Gerät.</p>
+    <div class="qa">
+      <button onclick="importFiles('video')">${ic('upload')}Videos importieren</button>
+      <button onclick="editVideo()">${ic('link')}Video-Link speichern</button>
+      <button onclick="importFiles('image')">${ic('image')}Bilder importieren</button>
+      <button onclick="newTab()">${ic('globe')}Browser öffnen</button>
+      <button onclick="importBackup()">${ic('download')}Backup wiederherstellen</button>
+      <button onclick="${META.pin ? `go('settings')` : 'setupPin(false)'}">${ic('key')}${META.pin ? 'Einstellungen' : 'PIN einrichten'}</button></div></div>`;
 }
 function sec(title, body, link = '') { return `<section class="sec fade-in"><div class="sec-h"><h2>${title}</h2>${link}</div>${body}</section>`; }
 function homeSection(id, cont) {
@@ -427,7 +428,7 @@ function homeSection(id, cont) {
       <button onclick="newTab()">${ic('globe')}Neuer Tab</button>
       <button onclick="go('library',{libTab:'images'})">${ic('grid')}Bildergalerie</button>
       <button onclick="lockNow()">${ic('lock')}Jetzt sperren</button></div>`);
-    case 'newest': return sec(T, `<div class="hs">${[...S.videos].sort((a, b) => b.added - a.added).slice(0, 10).map(v => vCard(v)).join('')}</div>`);
+    case 'newest': if (!S.videos.length) return ''; return sec(T, `<div class="hs">${[...S.videos].sort((a, b) => b.added - a.added).slice(0, 10).map(v => vCard(v)).join('')}</div>`);
     case 'topRated': { const r = S.videos.filter(v => v.rating >= 4).sort((a, b) => b.rating - a.rating).slice(0, 10); return r.length ? sec(T, `<div class="hs">${r.map(v => vCard(v, { sub: starStr(v.rating) })).join('')}</div>`) : ''; }
   }
   return '';
@@ -623,7 +624,7 @@ function perfListHtml(compact) {
   return html;
 }
 function perfBody(list, compact) {
-  if (!list.length) return emptyBox('users', 'Keine Profile', 'Lege ein Profil an oder ändere den Filter.');
+  if (!list.length) return S.performers.length ? emptyBox('users', 'Keine Treffer', 'Ändere Suche oder Filter.') : emptyBox('users', 'Noch keine Profile', 'Lege dein erstes Profil an.', `<button class="btn pri" onclick="editPerformer()">${ic('plus', 16)}Profil anlegen</button>`);
   if (compact) return `<div class="list" style="margin:0 12px">${list.map(p => `<button class="lr" style="${UI.perfId === p.id ? 'background:var(--accentbg)' : ''}" onclick="openPerformer('${p.id}')"><img class="lav" src="${avatarOf(p)}"><div class="lt"><b>${esc(p.name)}</b><span>${vcount(p)} Videos · <span class="mini-st">${starStr(p.rating)}</span></span></div>${p.fav ? '<span style="color:#ff6b9a">♥</span>' : ''}</button>`).join('')}</div>`;
   return `<div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(130px,1fr))">${list.map(pCard).join('')}</div>`;
 }
@@ -780,14 +781,14 @@ function viewSettings() {
     ${row('trash', 'Wiedergabeverlauf zurücksetzen', '', 'clearWatch()', '„Zuletzt angesehen“ & Fortschritt')}
     ${row('shield', 'Diskreter Modus', sw(s.discreet, 'S.settings.discreet=!S.settings.discreet;commit()'), '', 'Neutraler Titel „' + esc(s.discreetName) + '“ in Tab & Sperrbildschirm')}
     ${s.discreet ? row('edit', 'Diskreter Name', `<span class="lv">${esc(s.discreetName)}</span>${chev}`, 'renameDiscreet()') : ''}
-    ${row('search', 'Suchmaschine', `<span class="lv">${esc(host(s.searchEngine))}</span>${chev}`, 'engineMenu()')}</div>
+    ${row('search', 'Suchmaschine', `<span class="lv">${esc(SEARCH_ENGINES.find(e => e[0] === s.searchEngine)?.[1] || host(s.searchEngine))}</span>${chev}`, 'engineMenu()')}
+    ${row('ext', 'Extern geöffnete Webseiten', `<span class="lv">${(s.extHosts || []).length + (s.frameOk || []).length || ''}</span>${chev}`, 'extHostsMenu()', 'Seiten, die keine Anzeige in der App erlauben')}</div>
   <div class="lf">Keine Tracking- oder Analysedienste. Alle Daten bleiben lokal auf diesem Gerät.</div>
   <div class="lh">Daten</div><div class="list">
     ${row('download', 'Backup exportieren', chev, 'exportData(false)', 'JSON-Datei (ohne importierte Mediendateien)')}
     ${row('lock', 'Verschlüsselter Export', chev, 'exportData(true)', 'Mit Passwort geschützt (AES-GCM)')}
     ${row('upload', 'Backup wiederherstellen', chev, 'importBackup()')}
     ${row('db', 'Speicher', `<span class="lv" id="storeInfo">…</span>`, '', `${S.videos.length} Videos · ${S.images.length} Bilder · ${S.performers.length} Profile · ${FILES.size} lokale Dateien`)}
-    ${row('sparkles', 'Demo-Daten wiederherstellen', '', 'resetDemo()')}
     ${row('trash', 'Alle Daten löschen', '', 'wipeAll()', '', 'dan')}</div>
   <div class="lh">Info</div><div class="list">
     ${row('info', 'Version', `<span class="lv">${VERSION}</span>`)}
@@ -800,8 +801,14 @@ function autolockMenu() {
   openSheet(() => `<div class="sh-h"><span class="tx"></span><h3>Automatische Sperre</h3><button class="tx r" onclick="closeSheet()">Fertig</button></div><div class="list">${o.map(([v, l]) => `<button class="lr" onclick="S.settings.autolock=${v};commit()"><div class="lt"><b>${l}</b></div>${S.settings.autolock === v ? `<span style="color:var(--accent2)">${ic('check', 18)}</span>` : ''}</button>`).join('')}</div><div class="lf">${META.pin ? 'Nach Inaktivität oder beim Verlassen der App.' : 'Hinweis: Ohne PIN zeigt die Sperre nur einen Startbildschirm.'}</div>`);
 }
 function engineMenu() {
-  const o = [['https://duckduckgo.com/?q=', 'DuckDuckGo'], ['https://www.startpage.com/do/search?q=', 'Startpage'], ['https://www.bing.com/search?q=', 'Bing'], ['https://www.google.com/search?q=', 'Google']];
-  openSheet(() => `<div class="sh-h"><span class="tx"></span><h3>Suchmaschine</h3><button class="tx r" onclick="closeSheet()">Fertig</button></div><div class="list">${o.map(([v, l]) => `<button class="lr" onclick="S.settings.searchEngine='${v}';commit()"><div class="lt"><b>${l}</b></div>${S.settings.searchEngine === v ? `<span style="color:var(--accent2)">${ic('check', 18)}</span>` : ''}</button>`).join('')}</div>`);
+  openSheet(() => `<div class="sh-h"><span class="tx"></span><h3>Suchmaschine</h3><button class="tx r" onclick="closeSheet()">Fertig</button></div><div class="list">${SEARCH_ENGINES.map(([v, l, sub]) => `<button class="lr" onclick="S.settings.searchEngine='${v}';commit()"><div class="lt"><b>${l}</b>${sub ? `<span>${sub}</span>` : ''}</div>${S.settings.searchEngine === v ? `<span style="color:var(--accent2)">${ic('check', 18)}</span>` : ''}</button>`).join('')}</div>
+  <div class="lf">Manche Suchmaschinen erlauben keine Anzeige innerhalb anderer Apps. Ihre Ergebnisse öffnen sich dann in Safari.</div>`);
+}
+function extHostsMenu() {
+  openSheet(() => { const s = S.settings; return `<div class="sh-h"><span class="tx"></span><h3>Extern geöffnete Seiten</h3><button class="tx r" onclick="closeSheet()">Fertig</button></div>
+  <div class="lh">Immer extern öffnen</div>${(s.extHosts || []).length ? `<div class="list">${s.extHosts.map((h, i) => `<div class="lr" style="cursor:default"><span class="lic">${ic('ext', 16)}</span><div class="lt"><b>${esc(h)}</b></div><button class="ib sm tr" onclick="S.settings.extHosts.splice(${i},1);commit()">${ic('x', 15)}</button></div>`).join('')}</div>` : '<div class="lf">Keine. Wenn eine Seite leer bleibt, wähle im Browser „Extern öffnen“ und dann „Immer extern“.</div>'}
+  <div class="lh">Trotz Sperrliste in der App laden</div>${(s.frameOk || []).length ? `<div class="list">${s.frameOk.map((h, i) => `<div class="lr" style="cursor:default"><span class="lic">${ic('globe', 16)}</span><div class="lt"><b>${esc(h)}</b></div><button class="ib sm tr" onclick="S.settings.frameOk.splice(${i},1);commit()">${ic('x', 15)}</button></div>`).join('')}</div>` : '<div class="lf">Keine.</div>'}
+  <div class="lf">Bekannte Seiten wie Google, YouTube, Instagram, X oder Reddit verbieten technisch die Anzeige in fremden Apps. Videos von YouTube, Vimeo und Dailymotion spielt ${esc(appName())} trotzdem über deren offiziellen Einbett-Player ab.</div>`; });
 }
 async function renameDiscreet() { const r = await ask({ title: 'Diskreter Name', fields: [{ k: 'n', label: 'Name', value: S.settings.discreetName }] }); if (r && r.n.trim()) { S.settings.discreetName = r.n.trim(); commit(); } }
 async function clearHistory() { if (!await confirmDlg('Verlauf löschen?', 'Browserverlauf und letzte Suchanfragen werden entfernt.', 'Löschen')) return; S.history = []; S.searches = []; S.tabs.forEach(t => { t.stack = [t.url]; t.pos = 0; }); toast('Verlauf gelöscht', 'trash'); commit(); }
@@ -931,6 +938,7 @@ function editVideo(id, preset = {}) {
   ], d, data => {
     if (!data.title.trim()) { toast('Titel fehlt', 'info'); return false; }
     const o = id ? V(id) : v; const { durationStr, ...rest } = data; Object.assign(o, rest, { duration: parseT(durationStr) || o.duration || 0, src: data.src ? fixUrl(data.src) : (o.src || '') });
+    if (o.src && isDirectVideo(o.src) && (!o.thumb || !o.duration)) fillVideoMeta(o);
     if (!id) { S.videos.unshift(o); const dup = S.videos.find(x => x !== o && ((o.src && x.src === o.src) || (norm(x.title) === norm(o.title) && x.duration === o.duration))); toast(dup ? 'Gespeichert – mögliches Duplikat erkannt' : 'Video gespeichert', dup ? 'copy' : 'check'); }
   });
 }
@@ -1029,7 +1037,7 @@ function openVideo(id) {
       ${v.desc ? `<div class="blk"><h4>Beschreibung</h4><div class="txt">${esc(v.desc)}</div></div>` : ''}
       ${(v.markers || []).length ? `<div class="blk"><h4>Zeitmarkierungen</h4>${v.markers.map(m => `<div class="mk" onclick="closeSheet();playVideo('${id}',null,false,${m.t})"><b>${fmtT(m.t)}</b><span style="flex:1">${esc(m.label)}</span>${ic('play', 14)}</div>`).join('')}</div>` : ''}
       <div class="blk"><h4>Eigene Notizen</h4><textarea class="note" placeholder="Notizen …" oninput="V('${id}').notes=this.value;save()">${esc(v.notes)}</textarea></div>
-      <div class="blk"><dl class="kv"><dt>Ordner</dt><dd>${esc(v.folder || '—')}</dd><dt>Quelle</dt><dd>${esc(v.src ? host(v.src) : v.fileId ? 'Lokale Datei' : 'Platzhalter')}</dd><dt>Sammlungen</dt><dd>${cols.map(c => esc(c.name)).join(', ') || '—'}</dd><dt>Fortschritt</dt><dd>${Math.round(pct(v))} %</dd></dl></div>
+      <div class="blk"><dl class="kv"><dt>Ordner</dt><dd>${esc(v.folder || '—')}</dd><dt>Quelle</dt><dd>${esc(v.src ? host(v.src) : v.fileId ? 'Lokale Datei' : 'Keine Quelle')}</dd><dt>Sammlungen</dt><dd>${cols.map(c => esc(c.name)).join(', ') || '—'}</dd><dt>Fortschritt</dt><dd>${Math.round(pct(v))} %</dd></dl></div>
       <div class="brow"><button class="btn sm" onclick="V('${id}').progress=0;commit()">${ic('reload', 14)}Fortschritt zurücksetzen</button><button class="btn sm dan" onclick="delVideo('${id}')">${ic('trash', 14)}Löschen</button></div>
     </div>`;
   });
@@ -1062,11 +1070,31 @@ async function importFiles(kind, perfId) {
 function videoMeta(url) {
   return new Promise(res => {
     const v = document.createElement('video'); v.preload = 'metadata'; v.muted = true; v.playsInline = true; v.src = url;
-    let done = false; const fin = (o) => { if (done) return; done = true; res(o); };
+    let done = false; const fin = (o) => { if (done) return; done = true; if (!isFinite(o.duration)) o.duration = 0; v.removeAttribute('src'); v.load(); res(o); };
     v.onloadedmetadata = () => { v.currentTime = Math.min(2, (v.duration || 0) / 3); };
     v.onseeked = () => { let thumb = ''; try { const c = document.createElement('canvas'); c.width = 480; c.height = 480 * (v.videoHeight / v.videoWidth || .5625); c.getContext('2d').drawImage(v, 0, 0, c.width, c.height); thumb = c.toDataURL('image/jpeg', .75); } catch { } fin({ duration: v.duration || 0, thumb }); };
     v.onerror = () => fin({ duration: 0, thumb: '' }); setTimeout(() => fin({ duration: v.duration || 0, thumb: '' }), 6000);
   });
+}
+
+/* Dauer und Vorschaubild für Video-URLs nachladen (Vorschau nur, wenn der Server CORS erlaubt) */
+async function fillVideoMeta(o) {
+  const m = await videoMeta(o.src); const v = V(o.id) || o;
+  if (!v.duration && m.duration && isFinite(m.duration)) v.duration = Math.round(m.duration);
+  if (!v.thumb && m.thumb) v.thumb = m.thumb;
+  if (m.duration || m.thumb) commit();
+}
+/* Eigene Videodatei mit einem bestehenden Eintrag verknüpfen */
+async function attachFile(id) {
+  const f = await pickFile('video/*'); if (!f) return; const v = V(id); if (!v) return;
+  const fileId = 'f' + uid();
+  try { await DB.put('files', fileId, f[0]); } catch { return toast('Speicher voll?', 'x'); }
+  if (v.fileId) { DB.del('files', v.fileId); URL.revokeObjectURL(FILES.get(v.fileId)); FILES.delete(v.fileId); }
+  const url = URL.createObjectURL(f[0]); FILES.set(fileId, url);
+  const meta = await videoMeta(url);
+  Object.assign(v, { fileId, size: f[0].size, duration: Math.round(meta.duration) || v.duration, thumb: v.thumb || meta.thumb });
+  toast('Datei verknüpft – offline verfügbar', 'check'); commit();
+  if (PL && PL.id === id) loadCurrent(0);
 }
 
 /* ---------- Export / Backup ---------- */
@@ -1090,7 +1118,6 @@ async function importBackup() {
     S = migrate(data); toast('Backup wiederhergestellt', 'check'); commit();
   } catch (e) { toast('Ungültige Backup-Datei', 'x'); }
 }
-async function resetDemo() { if (!await confirmDlg('Demo-Daten wiederherstellen?', 'Alle aktuellen Einträge werden durch die Beispieldaten ersetzt.', 'Zurücksetzen')) return; S = seed(); UI.perfId = UI.colId = null; commit(); toast('Demo-Daten geladen'); }
 async function wipeAll() {
   if (!await confirmDlg('Alle Daten löschen?', 'Bibliothek, Profile, Einstellungen, PIN und importierte Dateien werden unwiderruflich gelöscht.', 'Endgültig löschen')) return;
   await DB.clear('files'); await DB.clear('kv'); location.reload();
@@ -1198,55 +1225,56 @@ function enqueue(id) {
   else { window._pendingQ = [...(window._pendingQ || []), id]; toast('Zur Warteschlange hinzugefügt – startet mit nächster Wiedergabe', 'queue'); }
 }
 function loadCurrent(startAt) {
-  stopTick();
   if (PL.el) { const e = PL.el; e.onpause = e.ontimeupdate = e.onplay = e.onended = e.onerror = null; e.pause(); }
   const v = V(PL.queue[PL.qi]); if (!v) return closePlayer();
   if (window._pendingQ?.length) { PL.queue.push(...window._pendingQ.filter(x => !PL.queue.includes(x))); window._pendingQ = []; }
   PL.id = v.id; PL.dur = v.duration || 0;
   PL.cur = startAt != null ? startAt : (pct(v) > 0 && pct(v) < 95 ? v.progress : 0);
-  const src = mediaSrc(v); PL.real = !!src && isDirectVideo(src) || !!v.fileId;
-  PL.linkOnly = !!src && !PL.real;
+  const src = mediaSrc(v);
+  PL.mode = v.fileId && src ? 'file' : src && isDirectVideo(src) ? 'file' : src && embedUrl(src) ? 'embed' : src ? 'web' : 'none';
+  if (v.fileId && !src) PL.mode = 'none'; // Datei fehlt im Speicher
+  PL.real = PL.mode === 'file';
+  if (!PL.real) PL.cur = 0;
   v.lastViewed = now(); save();
   const el = $('#player');
+  const card = (title, text, btns) => `<div class="pnone"><img src="${thumbOf(v)}" alt=""><div class="pn-c">${ic('info', 26)}<b>${title}</b><span>${text}</span><div class="brow">${btns}</div></div></div>`;
   el.innerHTML = `<div class="stage" id="pstage">
-      ${PL.real ? `<video id="pv" playsinline webkit-playsinline preload="auto" src="${esc(src)}"></video>`
-      : `<div class="sim" id="psim"><img src="${thumbOf(v)}"><div class="lb">${PL.linkOnly ? `Diese URL ist eine Webseite, keine Videodatei.<div class="sp8"></div><button class="btn sm pri" onclick="closePlayer();browseTo('${esc(src)}')">${ic('globe', 14)}Im Browser öffnen</button>` : 'Beispielmedium · simulierte Wiedergabe'}</div></div>`}
+      ${PL.mode === 'file' ? `<video id="pv" playsinline webkit-playsinline preload="auto" src="${esc(src)}"></video>`
+      : PL.mode === 'embed' ? `<iframe class="pembed" src="${esc(embedUrl(src))}" allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`
+      : PL.mode === 'web' ? card('Webseite, keine Videodatei', 'Diese Adresse führt zu einer Webseite. Öffne sie im Browser oder verknüpfe eine eigene Videodatei.', `<button class="btn pri" onclick="closePlayer();browseTo('${esc(src)}')">${ic('globe', 16)}Im Browser öffnen</button><button class="btn" onclick="attachFile('${v.id}')">${ic('upload', 16)}Datei verknüpfen</button>`)
+      : card(v.fileId ? 'Datei nicht gefunden' : 'Keine Videoquelle', v.fileId ? 'Die importierte Datei ist auf diesem Gerät nicht mehr vorhanden (z. B. nach einer Wiederherstellung auf einem anderen Gerät).' : 'Für diesen Eintrag ist weder eine Datei noch eine Video-URL hinterlegt.', `<button class="btn pri" onclick="attachFile('${v.id}')">${ic('upload', 16)}Datei wählen</button><button class="btn" onclick="closePlayer();editVideo('${v.id}')">${ic('link', 16)}URL eintragen</button>`)}
     </div>
     <div id="psub" class="subs hidden"></div>
-    <div class="pc" id="pc"></div>`;
+    <div class="pc ${PL.real ? '' : 'lite'}" id="pc"></div>`;
   if (PL.real) {
     const vd = $('#pv'); PL.el = vd;
     vd.playbackRate = PL.rate; vd.volume = PL.vol;
-    vd.onloadedmetadata = () => { PL.dur = vd.duration || PL.dur; if (!v.duration && vd.duration) { v.duration = Math.round(vd.duration); save(); } if (PL.cur && PL.cur < vd.duration - 1) vd.currentTime = PL.cur; drawControls(); };
+    vd.onloadedmetadata = () => { PL.dur = isFinite(vd.duration) ? vd.duration : PL.dur; if (!v.duration && isFinite(vd.duration)) { v.duration = Math.round(vd.duration); save(); } if (PL.cur && PL.cur < vd.duration - 1) vd.currentTime = PL.cur; drawControls(); };
     vd.ontimeupdate = () => { PL.cur = vd.currentTime; tickUI(); };
     vd.onplay = () => { PL.playing = true; drawControls(); autoHide(); };
     vd.onpause = () => { PL.playing = false; drawControls(); persistPos(); };
     vd.onended = onEnded;
-    vd.onerror = () => toast('Format wird nicht unterstützt', 'x');
+    vd.onerror = () => toast(v.fileId ? 'Format wird auf diesem Gerät nicht unterstützt' : 'Video konnte nicht geladen werden', 'x');
     vd.play().catch(() => { PL.playing = false; drawControls(); });
-  } else { PL.el = null; PL.playing = !PL.linkOnly; startTick(); }
+  } else { PL.el = null; PL.playing = false; }
   drawControls(); bindGestures(); autoHide();
   if ('mediaSession' in navigator) { try { navigator.mediaSession.metadata = new MediaMetadata({ title: S.settings.discreet ? appName() : v.title }); navigator.mediaSession.setActionHandler('nexttrack', () => nextTrack(1)); navigator.mediaSession.setActionHandler('previoustrack', () => nextTrack(-1)); } catch { } }
 }
-let simT = null, lastTs = 0;
-function startTick() { stopTick(); lastTs = performance.now(); simT = setInterval(() => { const t = performance.now(); if (PL?.playing && !PL.real) { PL.cur += (t - lastTs) / 1000 * PL.rate; if (PL.cur >= PL.dur) { PL.cur = PL.dur; onEnded(); } tickUI(); } lastTs = t; }, 250); }
-function stopTick() { clearInterval(simT); simT = null; }
 let lastPersist = 0;
 function tickUI() {
   const sc = $('#pscrub'); if (sc && !PL.scrubbing) { sc.value = PL.cur; sc.style.setProperty('--p', (PL.dur ? PL.cur / PL.dur * 100 : 0) + '%'); }
   const t1 = $('#pt1'), t2 = $('#pt2'); if (t1) t1.textContent = fmtT(PL.cur); if (t2) t2.textContent = '-' + fmtT(PL.dur - PL.cur);
-  const sim = $('#psim'); if (sim) sim.classList.toggle('play', !!PL.playing);
   // Untertitel
   const v = V(PL.id), sb = $('#psub');
   if (sb) { const cue = PL.subsOn && v?.subs ? v.subs.find(c => PL.cur >= c.s && PL.cur <= c.e) : null; sb.classList.toggle('hidden', !cue); if (cue) sb.textContent = cue.text; }
   if (now() - lastPersist > 3000) persistPos();
 }
-function persistPos() { if (!PL) return; lastPersist = now(); const v = V(PL.id); if (!v) return; v.progress = Math.floor(PL.cur); if (!v.duration && PL.dur) v.duration = Math.round(PL.dur); v.lastViewed = now(); save(); }
+function persistPos() { if (!PL || !PL.real) return; lastPersist = now(); const v = V(PL.id); if (!v) return; v.progress = Math.floor(PL.cur); if (!v.duration && PL.dur) v.duration = Math.round(PL.dur); v.lastViewed = now(); save(); }
 function onEnded() {
   persistPos();
   if (PL.loop === 'one') return seekTo(0, true);
   if (PL.qi < PL.queue.length - 1 || PL.loop === 'all' || PL.shuffle) return nextTrack(1);
-  PL.playing = false; if (PL.el) PL.el.pause(); drawControls(); showControls();
+  PL.playing = false; PL.el?.pause(); drawControls(); showControls();
 }
 function nextTrack(d) {
   persistPos(); const n = PL.queue.length;
@@ -1255,9 +1283,9 @@ function nextTrack(d) {
   else { PL.qi += d; if (PL.qi >= n) PL.qi = PL.loop === 'all' ? 0 : n - 1; if (PL.qi < 0) PL.qi = 0; }
   loadCurrent(0);
 }
-function togglePlay() { if (PL.linkOnly) return; if (PL.real) { PL.el.paused ? PL.el.play() : PL.el.pause(); } else { PL.playing = !PL.playing; if (PL.cur >= PL.dur) PL.cur = 0; if (!PL.playing) persistPos(); drawControls(); autoHide(); } }
-function seekTo(t, play) { t = Math.max(0, Math.min(PL.dur || 0, t)); PL.cur = t; if (PL.real) { PL.el.currentTime = t; if (play) PL.el.play(); } else if (play) PL.playing = true; tickUI(); }
-function seekBy(d) { seekTo(PL.cur + d); fx(d); }
+function togglePlay() { if (!PL.real) return; PL.el.paused ? PL.el.play() : PL.el.pause(); }
+function seekTo(t, play) { if (!PL.real) return; t = Math.max(0, Math.min(PL.dur || 0, t)); PL.cur = t; PL.el.currentTime = t; if (play) PL.el.play(); tickUI(); }
+function seekBy(d) { if (!PL.real) return; seekTo(PL.cur + d); fx(d); }
 function fx(d) { const st = $('#pstage'); if (!st) return; const e = document.createElement('div'); e.className = 'seekfx'; e.style[d < 0 ? 'left' : 'right'] = '12%'; e.innerHTML = ic(d < 0 ? 'back10' : 'fwd10', 22) + `<span>${d > 0 ? '+' : ''}${d}s</span>`; e.style.flexDirection = 'column'; st.appendChild(e); setTimeout(() => e.remove(), 600); }
 function cycleRate() { const r = [0.5, 0.75, 1, 1.25, 1.5, 2]; PL.rate = r[(r.indexOf(PL.rate) + 1) % r.length]; if (PL.el) PL.el.playbackRate = PL.rate; drawControls(); }
 function setVol(x) { PL.vol = +x; PL.muted = PL.vol === 0; if (PL.el) { PL.el.volume = PL.vol; PL.el.muted = PL.muted; } const b = $('#pvolb'); if (b) b.innerHTML = ic(PL.muted ? 'mute' : 'vol', 18); }
@@ -1295,6 +1323,13 @@ function parseSubs(t) {
 function drawControls() {
   const pc = $('#pc'); if (!pc || !PL) return; const v = V(PL.id); if (!v) return;
   const nxt = PL.queue.length > 1;
+  if (!PL.real) {
+    pc.innerHTML = `<div class="pc-top"><button class="ib" onclick="closePlayer()">${ic('down', 22)}</button><div class="tt"><b>${esc(v.title)}</b><span>${esc(perfNames(v) || v.source || (PL.mode === 'embed' ? host(v.src) : ''))}${nxt ? ` · ${PL.qi + 1}/${PL.queue.length}` : ''}</span></div>
+      ${nxt ? `<button class="ib" onclick="nextTrack(-1)">${ic('prev', 18)}</button><button class="ib" onclick="nextTrack(1)">${ic('next', 18)}</button>` : ''}
+      ${PL.mode === 'embed' ? `<button class="ib" onclick="window.open('${esc(v.src)}','_blank','noopener')" title="Extern öffnen">${ic('ext', 18)}</button>` : ''}
+      <button class="ib ${v.fav ? 'on' : ''}" onclick="V('${v.id}').fav=!V('${v.id}').fav;save();drawControls()">${ic('heart', 17, v.fav ? 'fill="currentColor"' : '')}</button></div>`;
+    return;
+  }
   pc.innerHTML = `<div class="pc-top"><button class="ib" onclick="closePlayer()">${ic('down', 22)}</button><div class="tt"><b>${esc(v.title)}</b><span>${esc(perfNames(v) || v.source || '')}${nxt ? ` · ${PL.qi + 1}/${PL.queue.length}` : ''}</span></div>
       <button class="ib ${PL.panel ? 'on' : ''}" onclick="togglePanel('queue')">${ic('queue', 18)}</button><button class="ib" onclick="togglePip()">${ic('pip', 18)}</button><button class="ib" onclick="toggleFS()">${ic('max', 18)}</button></div>
     <div class="pc-mid">${nxt ? `<button class="sk" onclick="nextTrack(-1)">${ic('prev', 26)}</button>` : ''}<button class="sk" onclick="seekBy(-10)">${ic('back10', 30)}<em>10</em></button>
@@ -1335,6 +1370,7 @@ function bindGestures() {
   const pl = $('#player'); let t0 = null, lastTap = 0, tapT = null;
   const pc = $('#pc');
   const handleTap = (x) => {
+    if (!PL?.real) return;
     const w = innerWidth; const n = now();
     if (n - lastTap < 280) { clearTimeout(tapT); if (x < w * .35) seekBy(-10); else if (x > w * .65) seekBy(10); else toggleFS(); lastTap = 0; return; }
     lastTap = n; tapT = setTimeout(() => { const off = pc.classList.contains('off'); if (off) autoHide(); else { pc.classList.add('off'); } }, 280);
@@ -1349,97 +1385,193 @@ function bindGestures() {
   pl.onmousemove = () => autoHide();
 }
 function closePlayer() {
-  if (!PL) return; persistPos();
+  if (!PL) return; persistPos(); clearTimeout(hideT);
   if (document.fullscreenElement) document.exitFullscreen?.().catch(() => { });
   if (PL.el) { const e = PL.el; e.onpause = e.ontimeupdate = e.onplay = e.onended = e.onerror = e.onloadedmetadata = null; e.pause(); PL.el.removeAttribute('src'); PL.el.load(); }
-  stopTick(); PL = null; $('#player')?.remove(); render();
+  PL = null; $('#player')?.remove(); render();
 }
 /* =================== Integrierter Browser =================== */
-const BR = { desktop: false, private: false, frames: new Map(), hintT: null, loading: false, privTabs: [] };
+/* Echte Webseiten in iframes (ein iframe pro Tab). Grenzen einer Web-App:
+   - Seiten mit X-Frame-Options / CSP frame-ancestors lassen sich nicht einbetten -> Hinweis + "Extern öffnen".
+   - Die aktuelle Adresse innerhalb einer fremden Seite ist aus Sicherheitsgründen nicht lesbar.
+   Zurück/Vorwärts innerhalb einer Seite läuft über den gemeinsamen Sitzungsverlauf (history.back/forward). */
+const BR = { desktop: false, private: false, frames: new Map(), nav: new Map(), hintT: null, loading: false, privTabs: [], histOp: null };
 const tabsAll = () => BR.private ? BR.privTabs : S.tabs;
 const activeTab = () => tabsAll().find(t => t.id === (BR.private ? BR.privActive : S.activeTab)) || tabsAll()[0];
 function setActive(id) { if (BR.private) BR.privActive = id; else S.activeTab = id; }
+const navOf = id => { let n = BR.nav.get(id); if (!n) { n = { inner: 0, fwd: 0, force: false }; BR.nav.set(id, n); } return n; };
+const frameSrc = u => embedUrl(u) || u;
+const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
 function toUrl(input) {
   const s = String(input || '').trim(); if (!s) return '';
   if (/^(https?:\/\/|about:|blob:|data:)/i.test(s)) return s;
-  if (/^[\w-]+(\.[\w-]+)+(:\d+)?(\/.*)?$/i.test(s) && !/\s/.test(s)) return 'https://' + s;
+  if (/^(localhost|\d{1,3}(\.\d{1,3}){3})(:\d+)?(\/.*)?$/i.test(s)) return 'http://' + s;
+  if (/^[\w-]+(\.[\w-]+)+(:\d+)?([/?#].*)?$/i.test(s) && !/\s/.test(s)) return 'https://' + s;
   return S.settings.searchEngine + encodeURIComponent(s);
 }
 function browseTo(input, newTab = false) {
   closeAllOverlays(); if (PL) closePlayer();
-  if (newTab || !tabsAll().length) newTab = true;
-  if (newTab) { const t = { id: 'tb' + uid(), url: '', title: 'Neuer Tab', stack: [''], pos: 0 }; tabsAll().push(t); setActive(t.id); }
+  const url = toUrl(input);
+  if (url && (S.settings.extHosts || []).includes(hostOf(url))) { window.open(url, '_blank', 'noopener,noreferrer'); addHistory(url); return; }
+  if (newTab || !tabsAll().length) { const t = { id: 'tb' + uid(), url: '', title: 'Neuer Tab', stack: [''], pos: 0 }; tabsAll().push(t); setActive(t.id); }
   UI.view = 'browser';
-  navigate(toUrl(input));
+  navigate(url);
+}
+function addHistory(url) {
+  if (!url || BR.private || !S.settings.historyOn) return;
+  S.history = [{ url, title: siteTitle(url), t: now() }, ...S.history.filter(h => h.url !== url)].slice(0, 500); save();
 }
 function navigate(url) {
   const t = activeTab(); if (!t) return;
+  if (url && (S.settings.extHosts || []).includes(hostOf(url))) { window.open(url, '_blank', 'noopener,noreferrer'); addHistory(url); return; }
   t.stack = t.stack.slice(0, t.pos + 1); t.stack.push(url); t.pos = t.stack.length - 1; t.url = url; t.title = url ? host(url) : 'Startseite';
-  if (url && !BR.private && S.settings.historyOn) { S.history = [{ url, title: siteTitle(url), t: now() }, ...S.history.filter(h => h.url !== url)].slice(0, 300); }
+  Object.assign(navOf(t.id), { inner: 0, fwd: 0, force: false, blocked: false });
+  addHistory(url);
   if (!BR.private) save();
   render(); showHint();
 }
 const siteTitle = u => S.sites.find(s => s.url.replace(/\/$/, '') === u.replace(/\/$/, ''))?.title || host(u);
-function bBack() { const t = activeTab(); if (t.pos > 0) { t.pos--; t.url = t.stack[t.pos]; t.title = t.url ? host(t.url) : 'Startseite'; render(); } }
-function bFwd() { const t = activeTab(); if (t.pos < t.stack.length - 1) { t.pos++; t.url = t.stack[t.pos]; t.title = t.url ? host(t.url) : 'Startseite'; render(); } }
-function bReload() { const t = activeTab(); const f = BR.frames.get(t.id); if (f && t.url) { BR.loading = true; drawLoad(); f.src = 'about:blank'; setTimeout(() => f.src = t.url, 30); } }
+function stackGo(d) {
+  const t = activeTab(); const p = t.pos + d; if (p < 0 || p >= t.stack.length) return;
+  t.pos = p; t.url = t.stack[p]; t.title = t.url ? host(t.url) : 'Startseite';
+  Object.assign(navOf(t.id), { inner: 0, fwd: 0, force: false, blocked: false }); if (!BR.private) save(); render(); showHint();
+}
+function bBack() {
+  const t = activeTab(), n = navOf(t.id);
+  if (n.inner > 0 && BR.frames.get(t.id)?.style.display !== 'none') { n.inner--; n.fwd++; BR.histOp = { id: t.id, at: now() }; history.back(); renderBar(); return; }
+  stackGo(-1);
+}
+function bFwd() {
+  const t = activeTab(), n = navOf(t.id);
+  if (n.fwd > 0) { n.fwd--; n.inner++; BR.histOp = { id: t.id, at: now() }; history.forward(); renderBar(); return; }
+  stackGo(1);
+}
+function loadInFrame(f, url) {
+  f.dataset.url = url; f._expect = true; BR.loading = true; drawLoad();
+  try { if (f.contentWindow && f.isConnected && f._loaded) { f.contentWindow.location.replace(frameSrc(url)); return; } } catch { }
+  f.src = frameSrc(url);
+}
+function bReload() { const t = activeTab(); const f = BR.frames.get(t.id); if (f && t.url) { Object.assign(navOf(t.id), { inner: 0, fwd: 0 }); loadInFrame(f, t.url); } else if (t.url) render(); }
 function newTab() { browseTo('', true); setTimeout(() => $('#addr')?.focus(), 80); }
 function closeTab(id) {
   const arr = tabsAll(); const i = arr.findIndex(t => t.id === id); if (i < 0) return;
-  arr.splice(i, 1); BR.frames.get(id)?.remove(); BR.frames.delete(id);
-  if (!arr.length) { const t = { id: 'tb' + uid(), url: '', title: 'Startseite', stack: [''], pos: 0 }; arr.push(t); }
+  arr.splice(i, 1); BR.frames.get(id)?.remove(); BR.frames.delete(id); BR.nav.delete(id);
+  if (!arr.length) { const t = { id: (BR.private ? 'pt' : 'tb') + uid(), url: '', title: 'Startseite', stack: [''], pos: 0 }; arr.push(t); }
   setActive(arr[Math.min(i, arr.length - 1)].id); if (!BR.private) save(); render(); refreshSheet();
 }
+function closeOtherTabs() { const t = activeTab(); tabsAll().filter(x => x.id !== t.id).forEach(x => closeTab(x.id)); }
 function togglePrivate() {
   BR.private = !BR.private;
   if (BR.private && !BR.privTabs.length) { const t = { id: 'pt' + uid(), url: '', title: 'Privat', stack: [''], pos: 0 }; BR.privTabs.push(t); BR.privActive = t.id; }
-  if (!BR.private) { BR.privTabs.forEach(t => { BR.frames.get(t.id)?.remove(); BR.frames.delete(t.id); }); BR.privTabs = []; }
+  if (!BR.private) { BR.privTabs.forEach(t => { BR.frames.get(t.id)?.remove(); BR.frames.delete(t.id); BR.nav.delete(t.id); }); BR.privTabs = []; }
   toast(BR.private ? 'Privater Modus – kein Verlauf' : 'Privater Modus beendet', 'eyeoff'); closeAllSheets(); render();
 }
 function showHint() {
-  clearTimeout(BR.hintT); $('#bhint')?.remove(); const t = activeTab(); if (!t?.url) return;
+  clearTimeout(BR.hintT); $('#bhint')?.remove(); const t = activeTab(); if (!t?.url || frameBlocked(t.url) && !navOf(t.id).force) return;
   BR.hintT = setTimeout(() => {
     if (UI.view !== 'browser' || activeTab()?.url !== t.url) return;
     const st = $('#bstage'); if (!st) return; const h = document.createElement('div'); h.id = 'bhint'; h.className = 'bhint';
-    h.innerHTML = `${ic('info', 18)}<span>Seite bleibt leer? Manche Webseiten erlauben keine eingebettete Anzeige.</span><button class="btn sm pri" onclick="openExternal()">Extern öffnen</button><button class="ib sm tr" onclick="this.parentNode.remove()">${ic('x', 15)}</button>`;
+    h.innerHTML = `${ic('info', 18)}<span>Seite bleibt leer? Dann erlaubt sie keine Anzeige in Apps.</span><button class="btn sm pri" onclick="openExternal(true)">Extern öffnen</button><button class="ib sm tr" onclick="this.parentNode.remove()">${ic('x', 15)}</button>`;
     st.appendChild(h); setTimeout(() => h.remove(), 9000);
-  }, 2500);
+  }, 3000);
 }
-function openExternal() { const t = activeTab(); if (t?.url) window.open(t.url, '_blank', 'noopener,noreferrer'); }
+async function openExternal(offerAlways) {
+  const t = activeTab(); if (!t?.url) return;
+  window.open(t.url, '_blank', 'noopener,noreferrer'); $('#bhint')?.remove();
+  const h = hostOf(t.url);
+  if (offerAlways && h && !(S.settings.extHosts || []).includes(h) && await confirmDlg(h + ' immer extern öffnen?', 'Links zu dieser Seite öffnen sich künftig direkt in Safari statt in der App. Änderbar unter Einstellungen.', 'Immer extern')) {
+    S.settings.extHosts = [...(S.settings.extHosts || []), h]; save(); toast('Wird künftig extern geöffnet', 'ext');
+  }
+}
+function forceFrame(always) {
+  const t = activeTab(); navOf(t.id).force = true;
+  if (always) { const h = hostOf(t.url); S.settings.frameOk = uniq([...(S.settings.frameOk || []), h]); S.settings.extHosts = (S.settings.extHosts || []).filter(x => x !== h); save(); }
+  render(); showHint();
+}
+function onFrameLoad(id, f) {
+  f._loaded = true; BR.loading = false; drawLoad();
+  const t = tabsAll().find(x => x.id === id);
+  if (f._expect) {
+    f._expect = false;
+    // Safari ersetzt blockierte Seiten durch ein leeres Dokument derselben Herkunft
+    try { const href = f.contentWindow.location.href; if (t?.url && /^https?:/.test(t.url) && href === 'about:blank') { navOf(id).blocked = true; if (t.id === activeTab()?.id) renderBrowser(); } } catch { }
+    return;
+  }
+  // Navigation innerhalb der Seite (Link angeklickt) oder Rücksprung über den Verlauf
+  if (BR.histOp && BR.histOp.id === id && now() - BR.histOp.at < 4000) { BR.histOp = null; return; }
+  const n = navOf(id); n.inner++; n.fwd = 0; $('#bhint')?.remove(); if (t?.id === activeTab()?.id) renderBar();
+}
+function toggleExtHost(h) {
+  const a = S.settings.extHosts || []; S.settings.extHosts = a.includes(h) ? a.filter(x => x !== h) : [...a, h];
+  if (S.settings.extHosts.includes(h)) S.settings.frameOk = (S.settings.frameOk || []).filter(x => x !== h);
+  save(); refreshSheet(); toast(S.settings.extHosts.includes(h) ? h + ' öffnet künftig in Safari' : h + ' öffnet wieder in der App', 'ext');
+}
+/* Schutz-Eintrag im Verlauf: verhindert, dass "Zurück" versehentlich die App verlässt */
+function initHistoryGuard() {
+  try { history.replaceState({ nh: 'base' }, ''); history.pushState({ nh: 'app' }, ''); } catch { return; }
+  addEventListener('popstate', e => {
+    if (e.state?.nh !== 'base') return;
+    if (BR.histOp) { const n = BR.nav.get(BR.histOp.id); if (n) { n.inner = 0; n.fwd = 0; } BR.histOp = null; try { history.pushState({ nh: 'app' }, ''); } catch { } if (UI.view === 'browser') renderBar(); }
+  });
+}
 function drawLoad() { const l = $('#bload'); if (l) { l.style.width = BR.loading ? '70%' : '100%'; l.style.opacity = BR.loading ? 1 : 0; } }
+function blockCard(t) {
+  const h = host(t.url), vid = /youtube|vimeo|dailymotion/.test(h);
+  return `<div class="empty" style="background:var(--card)">${ic('ext', 40)}<b>${esc(h)} lässt sich nicht in der App anzeigen</b>
+    Die Webseite verbietet aus Sicherheitsgründen die Anzeige in anderen Apps. Öffne sie in Safari – Lesezeichen, Verlauf und Tabs bleiben hier erhalten.
+    <div class="sp16"></div><div class="brow"><button class="btn pri" onclick="openExternal(true)">${ic('ext', 16)}In Safari öffnen</button><button class="btn" onclick="forceFrame(false)">Trotzdem laden</button></div>
+    ${vid ? `<div class="sp16"></div><div class="lf" style="padding:0">Tipp: Öffne direkt ein einzelnes Video (z. B. youtube.com/watch?v=…) – Videos laufen über den offiziellen Player in der App.</div>` : ''}</div>
+    <div class="sp16"></div><div class="brow"><button class="btn sm" onclick="bookmarkToggle()">${ic('bookmark', 14)}Lesezeichen</button><button class="btn sm" onclick="navigator.clipboard?.writeText(activeTab().url);toast('Link kopiert','copy')">${ic('copy', 14)}Link kopieren</button>${t.pos > 0 ? `<button class="btn sm" onclick="bBack()">${ic('left', 14)}Zurück</button>` : ''}</div>`;
+}
 
 function renderBrowser() {
   const bv = $('#browserView'); const t = activeTab(); const tabs = tabsAll();
-  const isBm = t?.url && S.sites.some(s => s.url.replace(/\/$/, '') === t.url.replace(/\/$/, ''));
   if (!bv.dataset.built) {
     bv.dataset.built = 1;
     bv.innerHTML = `<div class="btabs" id="btabs"></div><div class="bbar" id="bbar"></div><div class="bstage" id="bstage"><div class="bload" id="bload" style="width:0"></div><div class="bstart" id="bstart"></div></div>`;
     new ResizeObserver(() => fitDesktop()).observe($('#bstage'));
   }
   $('#btabs').innerHTML = tabs.map(x => `<div class="btab ${x.id === t.id ? 'on' : ''}" onclick="setActive('${x.id}');render()">${BR.private ? ic('eyeoff', 13) : ''}<span>${esc(x.url ? siteTitle(x.url) : 'Startseite')}</span><button class="x" onclick="event.stopPropagation();closeTab('${x.id}')">${ic('x', 12)}</button></div>`).join('') + `<button class="ib sm tr" onclick="newTab()">${ic('plus', 16)}</button>`;
+  renderBar();
+  // Frames
+  const st = $('#bstage'); st.classList.toggle('desk', BR.desktop);
+  for (const x of tabs) {
+    let f = BR.frames.get(x.id); const n = navOf(x.id);
+    const blocked = x.url && !n.force && (frameBlocked(x.url) || n.blocked);
+    if (x.url && !blocked) {
+      if (!f) {
+        f = document.createElement('iframe');
+        f.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-presentation allow-downloads allow-modals allow-storage-access-by-user-activation');
+        f.setAttribute('allow', 'fullscreen; picture-in-picture; autoplay; encrypted-media; clipboard-write');
+        f.setAttribute('allowfullscreen', ''); f.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+        const id = x.id; f.onload = () => onFrameLoad(id, f);
+        f.dataset.url = x.url; f._expect = true; f.src = frameSrc(x.url); BR.loading = true; drawLoad();
+        st.appendChild(f); BR.frames.set(x.id, f);
+      } else if (f.dataset.url !== x.url) loadInFrame(f, x.url);
+      f.style.display = x.id === t.id ? '' : 'none';
+    } else if (f) { f.remove(); BR.frames.delete(x.id); }
+  }
+  for (const [id, f] of BR.frames) if (!tabs.find(x => x.id === id)) { f.remove(); BR.frames.delete(id); BR.nav.delete(id); }
+  let bb = $('#bblock'); const showBlock = t.url && !navOf(t.id).force && (frameBlocked(t.url) || navOf(t.id).blocked);
+  if (showBlock) { if (!bb) { bb = document.createElement('div'); bb.id = 'bblock'; bb.className = 'bblock'; st.appendChild(bb); } bb.innerHTML = `<div>${blockCard(t)}</div>`; if (!BR.loading) drawLoad(); }
+  else bb?.remove();
+  if (showBlock) { BR.loading = false; drawLoad(); }
+  const sp = $('#bstart'); sp.classList.toggle('hidden', !!t.url); if (!t.url) sp.innerHTML = startPage();
+  fitDesktop();
+}
+function renderBar() {
+  const t = activeTab(), tabs = tabsAll(); if (!t || !$('#bbar')) return;
+  const isBm = t.url && S.sites.some(s => s.url.replace(/\/$/, '') === t.url.replace(/\/$/, ''));
   $('#bbar').innerHTML = `
-    <button class="ib sm tr" onclick="bBack()" ${t.pos > 0 ? '' : 'style="opacity:.3"'}>${ic('left', 20)}</button>
-    <button class="ib sm tr" onclick="bFwd()" ${t.pos < t.stack.length - 1 ? '' : 'style="opacity:.3"'}>${ic('right', 20)}</button>
+    <button class="ib sm tr" onclick="bBack()" ${t.pos > 0 || navOf(t.id).inner > 0 ? '' : 'style="opacity:.3"'}>${ic('left', 20)}</button>
+    <button class="ib sm tr" onclick="bFwd()" ${t.pos < t.stack.length - 1 || navOf(t.id).fwd > 0 ? '' : 'style="opacity:.3"'}>${ic('right', 20)}</button>
     <form class="addr ${BR.private ? 'priv' : ''}" onsubmit="event.preventDefault();navigate(toUrl($('#addr').value));$('#addr').blur()">
       <span class="lk">${BR.private ? ic('eyeoff', 14) : t.url ? ic('lock', 13) : ic('search', 14)}</span>
-      <input id="addr" value="${esc(t.url)}" placeholder="Suchen oder Adresse eingeben" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" inputmode="url" onfocus="this.select()">
+      <input id="addr" value="${esc(t.url)}" placeholder="Suchen oder Adresse eingeben" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" onfocus="this.select()">
       ${t.url ? `<button type="button" class="ib sm tr" style="width:26px;height:26px" onclick="bReload()">${ic('reload', 15)}</button>` : ''}</form>
     <button class="ib sm tr" onclick="${t.url ? `bookmarkToggle()` : 'editSite()'}" style="${isBm ? 'color:var(--accent2)' : ''}">${ic('bookmark', 19, isBm ? 'fill="currentColor"' : '')}</button>
     ${!isTablet() ? `<button class="ib sm tr" onclick="tabSwitcher()" style="position:relative">${ic('tabs', 19)}<span style="position:absolute;font-size:9px;font-weight:800;top:13px;left:11px;width:10px;text-align:center">${tabs.length}</span></button>` : ''}
     <button class="ib sm tr" onclick="browserMenu()">${ic('more', 20)}</button>`;
-  // Frames
-  const st = $('#bstage'); st.classList.toggle('desk', BR.desktop);
-  for (const x of tabs) {
-    let f = BR.frames.get(x.id);
-    if (x.url) {
-      if (!f) { f = document.createElement('iframe'); f.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-presentation allow-downloads'); f.setAttribute('allow', 'fullscreen; picture-in-picture; autoplay; encrypted-media'); f.setAttribute('referrerpolicy', 'no-referrer'); f.onload = () => { BR.loading = false; drawLoad(); }; st.appendChild(f); BR.frames.set(x.id, f); }
-      if (f.dataset.url !== x.url) { f.dataset.url = x.url; BR.loading = true; drawLoad(); f.src = x.url; }
-      f.style.display = x.id === t.id ? '' : 'none';
-    } else if (f) { f.remove(); BR.frames.delete(x.id); }
-  }
-  for (const [id, f] of BR.frames) if (!tabs.find(x => x.id === id)) { f.remove(); BR.frames.delete(id); }
-  const sp = $('#bstart'); sp.classList.toggle('hidden', !!t.url); if (!t.url) sp.innerHTML = startPage();
-  fitDesktop();
 }
 function fitDesktop() { const st = $('#bstage'); if (!st) return; const w = st.clientWidth, h = st.clientHeight; BR.frames.forEach(f => { if (BR.desktop) { const s = Math.min(1, w / 1280); f.style.transform = `scale(${s})`; f.style.height = (h / s) + 'px'; } else { f.style.transform = ''; f.style.height = ''; } }); }
 function startPage() {
@@ -1450,6 +1582,7 @@ function startPage() {
     <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:18px 8px">${fav.map(sCard).join('')}<div class="scard" onclick="editSite()"><div class="sico" style="background:var(--card2);color:var(--muted)">${ic('plus', 26)}</div><div class="t muted">Hinzufügen</div></div></div></div>
     ${bm.length ? `<div class="sec"><div class="sec-h"><h2>Lesezeichen</h2></div><div class="list">${bm.map(s => `<div class="lr" onclick="browseTo('${esc(s.url)}')"><span class="lic">${ic('bookmark', 16)}</span><div class="lt"><b>${esc(s.title)}</b><span>${esc(s.folder ? s.folder + ' · ' : '')}${esc(host(s.url))}</span></div></div>`).join('')}</div></div>` : ''}
     ${!BR.private && S.history.length ? `<div class="sec"><div class="sec-h"><h2>Zuletzt besucht</h2><button class="lnk" onclick="historySheet()">Verlauf</button></div><div class="list">${S.history.slice(0, 5).map(h => `<div class="lr" onclick="browseTo('${esc(h.url)}')"><span class="lic">${ic('clock', 16)}</span><div class="lt"><b>${esc(h.title)}</b><span>${esc(h.url)}</span></div><span class="lv" style="font-size:12px">${ago(h.t)}</span></div>`).join('')}</div></div>` : ''}
+    <div class="lf" style="padding:8px 20px">Gib oben eine Adresse oder einen Suchbegriff ein. Einige Dienste (z. B. Instagram, X, Reddit, Google-Startseite) verbieten die Anzeige in Apps – sie öffnen sich dann in Safari. Videos von YouTube, Vimeo und Dailymotion laufen über deren offiziellen Player.</div>
   </div>`;
 }
 function bookmarkToggle() {
@@ -1465,6 +1598,8 @@ function browserMenu() {
     <button class="lr" onclick="closeSheet();linkToProfile()"><span class="lic">${ic('user', 17)}</span><div class="lt"><b>Link einem Profil zuordnen</b></div></button>
     <button class="lr" onclick="closeSheet();addSiteToCollection()"><span class="lic">${ic('layers', 17)}</span><div class="lt"><b>Zu Sammlung hinzufügen</b></div></button>
     <button class="lr" onclick="navigator.clipboard?.writeText('${esc(t.url)}');toast('Link kopiert','copy')"><span class="lic">${ic('copy', 17)}</span><div class="lt"><b>Link kopieren</b></div></button>
+    ${navigator.share ? `<button class="lr" onclick="closeSheet();navigator.share({url:activeTab().url}).catch(()=>{})"><span class="lic">${ic('upload', 17)}</span><div class="lt"><b>Teilen …</b></div></button>` : ''}
+    <div class="lr" style="cursor:default"><span class="lic">${ic('ext', 17)}</span><div class="lt"><b>${esc(hostOf(t.url))} immer extern öffnen</b><span>Direkt in Safari statt in der App</span></div>${sw((S.settings.extHosts || []).includes(hostOf(t.url)), `toggleExtHost('${esc(hostOf(t.url))}')`)}</div>
   </div><div class="sp16"></div>` : ''}
   <div class="list">
     <div class="lr" style="cursor:default"><span class="lic">${ic('monitor', 17)}</span><div class="lt"><b>Desktop-Ansicht</b><span>Seite in 1280 px Breite darstellen</span></div>${sw(BR.desktop, 'BR.desktop=!BR.desktop;renderBrowser();refreshSheet()')}</div>
@@ -1472,10 +1607,12 @@ function browserMenu() {
     <button class="lr" onclick="closeSheet();browserFullscreen()"><span class="lic">${ic('max', 17)}</span><div class="lt"><b>Vollbildansicht</b></div></button>
     <button class="lr" onclick="closeSheet();newTab()"><span class="lic">${ic('plus', 17)}</span><div class="lt"><b>Neuer Tab</b></div></button>
     <button class="lr" onclick="closeSheet();tabSwitcher()"><span class="lic">${ic('tabs', 17)}</span><div class="lt"><b>Alle Tabs</b></div><span class="lv">${tabsAll().length}</span></button>
+    ${tabsAll().length > 1 ? `<button class="lr" onclick="closeSheet();closeOtherTabs()"><span class="lic">${ic('x', 17)}</span><div class="lt"><b>Andere Tabs schliessen</b></div></button>` : ''}
   </div><div class="sp16"></div><div class="list">
     <button class="lr" onclick="closeSheet();manageSites()"><span class="lic">${ic('bookmark', 17)}</span><div class="lt"><b>Lesezeichen & Webseiten verwalten</b></div></button>
     <button class="lr" onclick="closeSheet();historySheet()"><span class="lic">${ic('clock', 17)}</span><div class="lt"><b>Verlauf</b></div><span class="lv">${S.history.length}</span></button>
-    ${t.url ? `<button class="lr" onclick="closeSheet();openExternal()"><span class="lic">${ic('ext', 17)}</span><div class="lt"><b>Extern öffnen</b><span>Falls die eingebettete Darstellung nicht unterstützt wird</span></div></button>` : ''}
+    ${t.url ? `<button class="lr" onclick="closeSheet();openExternal(true)"><span class="lic">${ic('ext', 17)}</span><div class="lt"><b>In Safari öffnen</b><span>Falls die Seite in der App leer bleibt</span></div></button>
+    ${frameBlocked(t.url) && !navOf(t.id).force ? `<button class="lr" onclick="closeSheet();forceFrame(true)"><span class="lic">${ic('globe', 17)}</span><div class="lt"><b>Immer in der App versuchen</b><span>Für ${esc(hostOf(t.url))}</span></div></button>` : ''}` : ''}
   </div>`);
 }
 function browserFullscreen() {
@@ -1563,7 +1700,7 @@ function setupPin(fromOnboarding) {
           if (p1 !== p2) { toast('PINs stimmen nicht überein', 'x'); setupPin(fromOnboarding); return; }
           const salt = crypto.getRandomValues(new Uint8Array(16)); KEY = await deriveKey(p1, salt);
           META.pin = { salt: b64(salt), check: await encJSON(KEY, 'nethub-ok'), len: 6 }; META.bio = null; await DB.del('kv', 'biokey');
-          await saveMeta(); if (!S) S = seed(); await DB.put('kv', 'main', { enc: await encJSON(KEY, S) });
+          await saveMeta(); if (!S) S = migrate(emptyData()); await DB.put('kv', 'main', { enc: await encJSON(KEY, S) });
           toast('PIN eingerichtet – Daten verschlüsselt', 'lock');
           if (fromOnboarding) startApp(); else { hideGate(); commit(); }
         }
@@ -1601,7 +1738,7 @@ async function bioUnlock() {
   } catch { toast('Biometrische Anmeldung fehlgeschlagen', 'x'); }
 }
 async function unlockWithKey(k) {
-  const m = await DB.get('kv', 'main'); const data = m?.enc ? await decJSON(k, m.enc) : m?.plain || seed();
+  const m = await DB.get('kv', 'main'); const data = m?.enc ? await decJSON(k, m.enc) : m?.plain || emptyData();
   KEY = k; S = migrate(data); await startApp();
 }
 function lockScreen() {
@@ -1626,7 +1763,7 @@ async function lockNow() {
 /* =================== Start =================== */
 async function loadFiles() { try { const keys = await DB.keys('files'); for (const k of keys) if (!FILES.has(k)) { const b = await DB.get('files', k); if (b) FILES.set(k, URL.createObjectURL(b)); } } catch (e) { console.warn(e); } }
 async function startApp() {
-  if (!S) { const m = await DB.get('kv', 'main'); S = m?.plain ? migrate(m.plain) : seed(); }
+  if (!S) { const m = await DB.get('kv', 'main'); S = migrate(m?.plain || emptyData()); }
   if (!(await DB.get('kv', 'main'))) save();
   await loadFiles();
   hideGate(); window._pinKey = null;
@@ -1655,6 +1792,7 @@ addEventListener('pagehide', () => { if (PL) persistPos(); });
 
 (async function boot() {
   try { await DB.open(); } catch (e) { document.body.innerHTML = '<p style="padding:40px;color:#fff;font-family:sans-serif">IndexedDB ist nicht verfügbar (z. B. im privaten Safari-Fenster). Bitte normal öffnen.</p>'; return; }
+  initHistoryGuard();
   META = (await DB.get('kv', 'meta')) || {};
   if (!META.ageOk) return ageGate();
   if (META.pin) return lockScreen();

@@ -110,6 +110,7 @@ function editVideo(id, preset = {}) {
   ], d, data => {
     if (!data.title.trim()) { toast('Titel fehlt', 'info'); return false; }
     const o = id ? V(id) : v; const { durationStr, ...rest } = data; Object.assign(o, rest, { duration: parseT(durationStr) || o.duration || 0, src: data.src ? fixUrl(data.src) : (o.src || '') });
+    if (o.src && isDirectVideo(o.src) && (!o.thumb || !o.duration)) fillVideoMeta(o);
     if (!id) { S.videos.unshift(o); const dup = S.videos.find(x => x !== o && ((o.src && x.src === o.src) || (norm(x.title) === norm(o.title) && x.duration === o.duration))); toast(dup ? 'Gespeichert – mögliches Duplikat erkannt' : 'Video gespeichert', dup ? 'copy' : 'check'); }
   });
 }
@@ -208,7 +209,7 @@ function openVideo(id) {
       ${v.desc ? `<div class="blk"><h4>Beschreibung</h4><div class="txt">${esc(v.desc)}</div></div>` : ''}
       ${(v.markers || []).length ? `<div class="blk"><h4>Zeitmarkierungen</h4>${v.markers.map(m => `<div class="mk" onclick="closeSheet();playVideo('${id}',null,false,${m.t})"><b>${fmtT(m.t)}</b><span style="flex:1">${esc(m.label)}</span>${ic('play', 14)}</div>`).join('')}</div>` : ''}
       <div class="blk"><h4>Eigene Notizen</h4><textarea class="note" placeholder="Notizen …" oninput="V('${id}').notes=this.value;save()">${esc(v.notes)}</textarea></div>
-      <div class="blk"><dl class="kv"><dt>Ordner</dt><dd>${esc(v.folder || '—')}</dd><dt>Quelle</dt><dd>${esc(v.src ? host(v.src) : v.fileId ? 'Lokale Datei' : 'Platzhalter')}</dd><dt>Sammlungen</dt><dd>${cols.map(c => esc(c.name)).join(', ') || '—'}</dd><dt>Fortschritt</dt><dd>${Math.round(pct(v))} %</dd></dl></div>
+      <div class="blk"><dl class="kv"><dt>Ordner</dt><dd>${esc(v.folder || '—')}</dd><dt>Quelle</dt><dd>${esc(v.src ? host(v.src) : v.fileId ? 'Lokale Datei' : 'Keine Quelle')}</dd><dt>Sammlungen</dt><dd>${cols.map(c => esc(c.name)).join(', ') || '—'}</dd><dt>Fortschritt</dt><dd>${Math.round(pct(v))} %</dd></dl></div>
       <div class="brow"><button class="btn sm" onclick="V('${id}').progress=0;commit()">${ic('reload', 14)}Fortschritt zurücksetzen</button><button class="btn sm dan" onclick="delVideo('${id}')">${ic('trash', 14)}Löschen</button></div>
     </div>`;
   });
@@ -241,11 +242,31 @@ async function importFiles(kind, perfId) {
 function videoMeta(url) {
   return new Promise(res => {
     const v = document.createElement('video'); v.preload = 'metadata'; v.muted = true; v.playsInline = true; v.src = url;
-    let done = false; const fin = (o) => { if (done) return; done = true; res(o); };
+    let done = false; const fin = (o) => { if (done) return; done = true; if (!isFinite(o.duration)) o.duration = 0; v.removeAttribute('src'); v.load(); res(o); };
     v.onloadedmetadata = () => { v.currentTime = Math.min(2, (v.duration || 0) / 3); };
     v.onseeked = () => { let thumb = ''; try { const c = document.createElement('canvas'); c.width = 480; c.height = 480 * (v.videoHeight / v.videoWidth || .5625); c.getContext('2d').drawImage(v, 0, 0, c.width, c.height); thumb = c.toDataURL('image/jpeg', .75); } catch { } fin({ duration: v.duration || 0, thumb }); };
     v.onerror = () => fin({ duration: 0, thumb: '' }); setTimeout(() => fin({ duration: v.duration || 0, thumb: '' }), 6000);
   });
+}
+
+/* Dauer und Vorschaubild für Video-URLs nachladen (Vorschau nur, wenn der Server CORS erlaubt) */
+async function fillVideoMeta(o) {
+  const m = await videoMeta(o.src); const v = V(o.id) || o;
+  if (!v.duration && m.duration && isFinite(m.duration)) v.duration = Math.round(m.duration);
+  if (!v.thumb && m.thumb) v.thumb = m.thumb;
+  if (m.duration || m.thumb) commit();
+}
+/* Eigene Videodatei mit einem bestehenden Eintrag verknüpfen */
+async function attachFile(id) {
+  const f = await pickFile('video/*'); if (!f) return; const v = V(id); if (!v) return;
+  const fileId = 'f' + uid();
+  try { await DB.put('files', fileId, f[0]); } catch { return toast('Speicher voll?', 'x'); }
+  if (v.fileId) { DB.del('files', v.fileId); URL.revokeObjectURL(FILES.get(v.fileId)); FILES.delete(v.fileId); }
+  const url = URL.createObjectURL(f[0]); FILES.set(fileId, url);
+  const meta = await videoMeta(url);
+  Object.assign(v, { fileId, size: f[0].size, duration: Math.round(meta.duration) || v.duration, thumb: v.thumb || meta.thumb });
+  toast('Datei verknüpft – offline verfügbar', 'check'); commit();
+  if (PL && PL.id === id) loadCurrent(0);
 }
 
 /* ---------- Export / Backup ---------- */
@@ -269,7 +290,6 @@ async function importBackup() {
     S = migrate(data); toast('Backup wiederhergestellt', 'check'); commit();
   } catch (e) { toast('Ungültige Backup-Datei', 'x'); }
 }
-async function resetDemo() { if (!await confirmDlg('Demo-Daten wiederherstellen?', 'Alle aktuellen Einträge werden durch die Beispieldaten ersetzt.', 'Zurücksetzen')) return; S = seed(); UI.perfId = UI.colId = null; commit(); toast('Demo-Daten geladen'); }
 async function wipeAll() {
   if (!await confirmDlg('Alle Daten löschen?', 'Bibliothek, Profile, Einstellungen, PIN und importierte Dateien werden unwiderruflich gelöscht.', 'Endgültig löschen')) return;
   await DB.clear('files'); await DB.clear('kv'); location.reload();

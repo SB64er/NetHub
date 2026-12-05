@@ -107,8 +107,20 @@ function viewHome() {
   let html = header(name ? 'Hallo, ' + esc(name) : 'Home', `<button class="ib" onclick="openSearch()">${ic('search', 19)}</button><button class="ib" onclick="homeCustomize()">${ic('settings', 18)}</button>`, greet);
   if (heroV) html += `<div class="hero fade-in" onclick="playVideo('${heroV.id}')"><img src="${thumbOf(heroV)}" alt=""><div class="hc"><div class="k">${pct(heroV) > 0 && pct(heroV) < 95 ? 'Weiterschauen' : 'Empfohlen'}</div><h3>${esc(heroV.title)}</h3><div class="m">${esc(perfNames(heroV))} · ${fmtT(heroV.duration)}${pct(heroV) > 0 && pct(heroV) < 95 ? ' · noch ' + fmtT(heroV.duration - heroV.progress) : ''}</div>
     <div class="brow"><button class="btn wh" onclick="event.stopPropagation();playVideo('${heroV.id}')">${ic('play', 16)}${pct(heroV) > 0 && pct(heroV) < 95 ? 'Fortsetzen' : 'Abspielen'}</button><button class="btn glass" onclick="event.stopPropagation();openVideo('${heroV.id}')">${ic('info', 16)}Details</button></div></div></div>`;
+  if (!S.videos.length && !S.images.length && !S.sites.length && !S.performers.length) html += welcome();
   for (const s of S.settings.home.filter(x => x.on)) html += homeSection(s.id, cont);
   return html + '<div class="sp16"></div>';
+}
+function welcome() {
+  return `<div class="welcome fade-in"><div class="logo">${ic('layers', 26)}</div><h3>Willkommen bei ${esc(appName())}</h3>
+    <p>Deine Bibliothek ist noch leer. Alles, was du hinzufügst, bleibt ausschliesslich auf diesem Gerät.</p>
+    <div class="qa">
+      <button onclick="importFiles('video')">${ic('upload')}Videos importieren</button>
+      <button onclick="editVideo()">${ic('link')}Video-Link speichern</button>
+      <button onclick="importFiles('image')">${ic('image')}Bilder importieren</button>
+      <button onclick="newTab()">${ic('globe')}Browser öffnen</button>
+      <button onclick="importBackup()">${ic('download')}Backup wiederherstellen</button>
+      <button onclick="${META.pin ? `go('settings')` : 'setupPin(false)'}">${ic('key')}${META.pin ? 'Einstellungen' : 'PIN einrichten'}</button></div></div>`;
 }
 function sec(title, body, link = '') { return `<section class="sec fade-in"><div class="sec-h"><h2>${title}</h2>${link}</div>${body}</section>`; }
 function homeSection(id, cont) {
@@ -130,7 +142,7 @@ function homeSection(id, cont) {
       <button onclick="newTab()">${ic('globe')}Neuer Tab</button>
       <button onclick="go('library',{libTab:'images'})">${ic('grid')}Bildergalerie</button>
       <button onclick="lockNow()">${ic('lock')}Jetzt sperren</button></div>`);
-    case 'newest': return sec(T, `<div class="hs">${[...S.videos].sort((a, b) => b.added - a.added).slice(0, 10).map(v => vCard(v)).join('')}</div>`);
+    case 'newest': if (!S.videos.length) return ''; return sec(T, `<div class="hs">${[...S.videos].sort((a, b) => b.added - a.added).slice(0, 10).map(v => vCard(v)).join('')}</div>`);
     case 'topRated': { const r = S.videos.filter(v => v.rating >= 4).sort((a, b) => b.rating - a.rating).slice(0, 10); return r.length ? sec(T, `<div class="hs">${r.map(v => vCard(v, { sub: starStr(v.rating) })).join('')}</div>`) : ''; }
   }
   return '';
@@ -326,7 +338,7 @@ function perfListHtml(compact) {
   return html;
 }
 function perfBody(list, compact) {
-  if (!list.length) return emptyBox('users', 'Keine Profile', 'Lege ein Profil an oder ändere den Filter.');
+  if (!list.length) return S.performers.length ? emptyBox('users', 'Keine Treffer', 'Ändere Suche oder Filter.') : emptyBox('users', 'Noch keine Profile', 'Lege dein erstes Profil an.', `<button class="btn pri" onclick="editPerformer()">${ic('plus', 16)}Profil anlegen</button>`);
   if (compact) return `<div class="list" style="margin:0 12px">${list.map(p => `<button class="lr" style="${UI.perfId === p.id ? 'background:var(--accentbg)' : ''}" onclick="openPerformer('${p.id}')"><img class="lav" src="${avatarOf(p)}"><div class="lt"><b>${esc(p.name)}</b><span>${vcount(p)} Videos · <span class="mini-st">${starStr(p.rating)}</span></span></div>${p.fav ? '<span style="color:#ff6b9a">♥</span>' : ''}</button>`).join('')}</div>`;
   return `<div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(130px,1fr))">${list.map(pCard).join('')}</div>`;
 }
@@ -483,14 +495,14 @@ function viewSettings() {
     ${row('trash', 'Wiedergabeverlauf zurücksetzen', '', 'clearWatch()', '„Zuletzt angesehen“ & Fortschritt')}
     ${row('shield', 'Diskreter Modus', sw(s.discreet, 'S.settings.discreet=!S.settings.discreet;commit()'), '', 'Neutraler Titel „' + esc(s.discreetName) + '“ in Tab & Sperrbildschirm')}
     ${s.discreet ? row('edit', 'Diskreter Name', `<span class="lv">${esc(s.discreetName)}</span>${chev}`, 'renameDiscreet()') : ''}
-    ${row('search', 'Suchmaschine', `<span class="lv">${esc(host(s.searchEngine))}</span>${chev}`, 'engineMenu()')}</div>
+    ${row('search', 'Suchmaschine', `<span class="lv">${esc(SEARCH_ENGINES.find(e => e[0] === s.searchEngine)?.[1] || host(s.searchEngine))}</span>${chev}`, 'engineMenu()')}
+    ${row('ext', 'Extern geöffnete Webseiten', `<span class="lv">${(s.extHosts || []).length + (s.frameOk || []).length || ''}</span>${chev}`, 'extHostsMenu()', 'Seiten, die keine Anzeige in der App erlauben')}</div>
   <div class="lf">Keine Tracking- oder Analysedienste. Alle Daten bleiben lokal auf diesem Gerät.</div>
   <div class="lh">Daten</div><div class="list">
     ${row('download', 'Backup exportieren', chev, 'exportData(false)', 'JSON-Datei (ohne importierte Mediendateien)')}
     ${row('lock', 'Verschlüsselter Export', chev, 'exportData(true)', 'Mit Passwort geschützt (AES-GCM)')}
     ${row('upload', 'Backup wiederherstellen', chev, 'importBackup()')}
     ${row('db', 'Speicher', `<span class="lv" id="storeInfo">…</span>`, '', `${S.videos.length} Videos · ${S.images.length} Bilder · ${S.performers.length} Profile · ${FILES.size} lokale Dateien`)}
-    ${row('sparkles', 'Demo-Daten wiederherstellen', '', 'resetDemo()')}
     ${row('trash', 'Alle Daten löschen', '', 'wipeAll()', '', 'dan')}</div>
   <div class="lh">Info</div><div class="list">
     ${row('info', 'Version', `<span class="lv">${VERSION}</span>`)}
@@ -503,8 +515,14 @@ function autolockMenu() {
   openSheet(() => `<div class="sh-h"><span class="tx"></span><h3>Automatische Sperre</h3><button class="tx r" onclick="closeSheet()">Fertig</button></div><div class="list">${o.map(([v, l]) => `<button class="lr" onclick="S.settings.autolock=${v};commit()"><div class="lt"><b>${l}</b></div>${S.settings.autolock === v ? `<span style="color:var(--accent2)">${ic('check', 18)}</span>` : ''}</button>`).join('')}</div><div class="lf">${META.pin ? 'Nach Inaktivität oder beim Verlassen der App.' : 'Hinweis: Ohne PIN zeigt die Sperre nur einen Startbildschirm.'}</div>`);
 }
 function engineMenu() {
-  const o = [['https://duckduckgo.com/?q=', 'DuckDuckGo'], ['https://www.startpage.com/do/search?q=', 'Startpage'], ['https://www.bing.com/search?q=', 'Bing'], ['https://www.google.com/search?q=', 'Google']];
-  openSheet(() => `<div class="sh-h"><span class="tx"></span><h3>Suchmaschine</h3><button class="tx r" onclick="closeSheet()">Fertig</button></div><div class="list">${o.map(([v, l]) => `<button class="lr" onclick="S.settings.searchEngine='${v}';commit()"><div class="lt"><b>${l}</b></div>${S.settings.searchEngine === v ? `<span style="color:var(--accent2)">${ic('check', 18)}</span>` : ''}</button>`).join('')}</div>`);
+  openSheet(() => `<div class="sh-h"><span class="tx"></span><h3>Suchmaschine</h3><button class="tx r" onclick="closeSheet()">Fertig</button></div><div class="list">${SEARCH_ENGINES.map(([v, l, sub]) => `<button class="lr" onclick="S.settings.searchEngine='${v}';commit()"><div class="lt"><b>${l}</b>${sub ? `<span>${sub}</span>` : ''}</div>${S.settings.searchEngine === v ? `<span style="color:var(--accent2)">${ic('check', 18)}</span>` : ''}</button>`).join('')}</div>
+  <div class="lf">Manche Suchmaschinen erlauben keine Anzeige innerhalb anderer Apps. Ihre Ergebnisse öffnen sich dann in Safari.</div>`);
+}
+function extHostsMenu() {
+  openSheet(() => { const s = S.settings; return `<div class="sh-h"><span class="tx"></span><h3>Extern geöffnete Seiten</h3><button class="tx r" onclick="closeSheet()">Fertig</button></div>
+  <div class="lh">Immer extern öffnen</div>${(s.extHosts || []).length ? `<div class="list">${s.extHosts.map((h, i) => `<div class="lr" style="cursor:default"><span class="lic">${ic('ext', 16)}</span><div class="lt"><b>${esc(h)}</b></div><button class="ib sm tr" onclick="S.settings.extHosts.splice(${i},1);commit()">${ic('x', 15)}</button></div>`).join('')}</div>` : '<div class="lf">Keine. Wenn eine Seite leer bleibt, wähle im Browser „Extern öffnen“ und dann „Immer extern“.</div>'}
+  <div class="lh">Trotz Sperrliste in der App laden</div>${(s.frameOk || []).length ? `<div class="list">${s.frameOk.map((h, i) => `<div class="lr" style="cursor:default"><span class="lic">${ic('globe', 16)}</span><div class="lt"><b>${esc(h)}</b></div><button class="ib sm tr" onclick="S.settings.frameOk.splice(${i},1);commit()">${ic('x', 15)}</button></div>`).join('')}</div>` : '<div class="lf">Keine.</div>'}
+  <div class="lf">Bekannte Seiten wie Google, YouTube, Instagram, X oder Reddit verbieten technisch die Anzeige in fremden Apps. Videos von YouTube, Vimeo und Dailymotion spielt ${esc(appName())} trotzdem über deren offiziellen Einbett-Player ab.</div>`; });
 }
 async function renameDiscreet() { const r = await ask({ title: 'Diskreter Name', fields: [{ k: 'n', label: 'Name', value: S.settings.discreetName }] }); if (r && r.n.trim()) { S.settings.discreetName = r.n.trim(); commit(); } }
 async function clearHistory() { if (!await confirmDlg('Verlauf löschen?', 'Browserverlauf und letzte Suchanfragen werden entfernt.', 'Löschen')) return; S.history = []; S.searches = []; S.tabs.forEach(t => { t.stack = [t.url]; t.pos = 0; }); toast('Verlauf gelöscht', 'trash'); commit(); }
