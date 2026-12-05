@@ -1,9 +1,9 @@
 'use strict';
 /* =========================================================
-   Nethub – Private Media Hub · Prototyp
+   Nethub – Private Media Hub · Version 1.0
    Lokal, ohne Tracking. Daten in IndexedDB (optional AES-GCM).
    ========================================================= */
-const VERSION = '0.9.0-prototype';
+const VERSION = '1.0.0';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-5);
@@ -93,7 +93,7 @@ const IC = {
 };
 const ic = (n, s = 20, extra = '') => `<svg class="i" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ${extra}>${IC[n] || ''}</svg>`;
 
-/* ---------- neutrale Platzhalter-Grafiken ---------- */
+/* ---------- neutrale Ersatz-Grafiken (wenn kein eigenes Bild vorhanden) ---------- */
 const PAL = [['#7c3aed','#db2777'],['#4f46e5','#06b6d4'],['#9333ea','#f59e0b'],['#0ea5e9','#8b5cf6'],['#be185d','#7c3aed'],['#059669','#3b82f6'],['#f43f5e','#f97316'],['#6366f1','#a855f7'],['#0f766e','#a3e635'],['#1d4ed8','#f472b6']];
 const hash = s => { let h = 2166136261; for (const c of String(s)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return Math.abs(h); };
 const artCache = new Map();
@@ -183,6 +183,29 @@ const allTags = () => uniq([...S.videos, ...S.images, ...S.performers].flatMap(x
 const allCats = () => uniq(S.videos.flatMap(v => v.categories || [])).sort();
 const siteColor = s => PAL[hash(s.url) % PAL.length];
 const isDirectVideo = u => /\.(mp4|webm|m4v|mov|ogv|ogg|m3u8)(\?|#|$)/i.test(u || '') || /^blob:|^data:video/.test(u || '');
+/* Videoplattformen: Seiten-URL -> einbettbarer Player */
+function embedUrl(u) {
+  let m;
+  try {
+    const x = new URL(u), h = x.hostname.replace(/^(www\.|m\.)/, '');
+    if (h === 'youtube.com' && x.pathname === '/watch' && (m = x.searchParams.get('v'))) return 'https://www.youtube-nocookie.com/embed/' + m + (x.searchParams.get('t') ? '?start=' + parseInt(x.searchParams.get('t')) : '');
+    if (h === 'youtube.com' && (m = x.pathname.match(/^\/(shorts|live)\/([\w-]+)/))) return 'https://www.youtube-nocookie.com/embed/' + m[2];
+    if (h === 'youtu.be' && (m = x.pathname.match(/^\/([\w-]+)/))) return 'https://www.youtube-nocookie.com/embed/' + m[1];
+    if (h === 'vimeo.com' && (m = x.pathname.match(/^\/(\d+)/))) return 'https://player.vimeo.com/video/' + m[1];
+    if (h === 'dailymotion.com' && (m = x.pathname.match(/^\/video\/([\w]+)/))) return 'https://www.dailymotion.com/embed/video/' + m[1];
+    if (h === 'dai.ly' && (m = x.pathname.match(/^\/([\w]+)/))) return 'https://www.dailymotion.com/embed/video/' + m[1];
+  } catch { }
+  return '';
+}
+/* Seiten, die nachweislich keine Einbettung (X-Frame-Options / CSP frame-ancestors) erlauben */
+const FRAME_BLOCKED = ['google.', 'youtube.com', 'facebook.com', 'instagram.com', 'x.com', 'twitter.com', 'reddit.com', 'tiktok.com', 'github.com', 'linkedin.com', 'amazon.', 'netflix.com', 'paypal.com', 'twitch.tv', 'pinterest.', 'discord.com', 'whatsapp.com', 'spotify.com', 'duckduckgo.com', 'chatgpt.com', 'apple.com', 'icloud.com', 'microsoft.com', 'live.com', 'onlyfans.com'];
+function frameBlocked(u) {
+  if (!u || embedUrl(u)) return false;
+  let h; try { const x = new URL(u); h = x.hostname.replace(/^www\./, ''); if (/^(www\.)?google\./.test(x.hostname) && x.searchParams.get('igu') === '1') return false; } catch { return false; }
+  if ((S?.settings?.frameOk || []).includes(h)) return false;
+  if ((S?.settings?.extHosts || []).includes(h)) return true;
+  return FRAME_BLOCKED.some(b => b.endsWith('.') ? (h.startsWith(b) || h.includes('.' + b)) : (h === b || h.endsWith('.' + b)));
+}
 const starStr = n => '★'.repeat(n || 0) + '☆'.repeat(5 - (n || 0));
 
 function colItems(c) {

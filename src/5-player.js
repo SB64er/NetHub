@@ -16,55 +16,56 @@ function enqueue(id) {
   else { window._pendingQ = [...(window._pendingQ || []), id]; toast('Zur Warteschlange hinzugefügt – startet mit nächster Wiedergabe', 'queue'); }
 }
 function loadCurrent(startAt) {
-  stopTick();
   if (PL.el) { const e = PL.el; e.onpause = e.ontimeupdate = e.onplay = e.onended = e.onerror = null; e.pause(); }
   const v = V(PL.queue[PL.qi]); if (!v) return closePlayer();
   if (window._pendingQ?.length) { PL.queue.push(...window._pendingQ.filter(x => !PL.queue.includes(x))); window._pendingQ = []; }
   PL.id = v.id; PL.dur = v.duration || 0;
   PL.cur = startAt != null ? startAt : (pct(v) > 0 && pct(v) < 95 ? v.progress : 0);
-  const src = mediaSrc(v); PL.real = !!src && isDirectVideo(src) || !!v.fileId;
-  PL.linkOnly = !!src && !PL.real;
+  const src = mediaSrc(v);
+  PL.mode = v.fileId && src ? 'file' : src && isDirectVideo(src) ? 'file' : src && embedUrl(src) ? 'embed' : src ? 'web' : 'none';
+  if (v.fileId && !src) PL.mode = 'none'; // Datei fehlt im Speicher
+  PL.real = PL.mode === 'file';
+  if (!PL.real) PL.cur = 0;
   v.lastViewed = now(); save();
   const el = $('#player');
+  const card = (title, text, btns) => `<div class="pnone"><img src="${thumbOf(v)}" alt=""><div class="pn-c">${ic('info', 26)}<b>${title}</b><span>${text}</span><div class="brow">${btns}</div></div></div>`;
   el.innerHTML = `<div class="stage" id="pstage">
-      ${PL.real ? `<video id="pv" playsinline webkit-playsinline preload="auto" src="${esc(src)}"></video>`
-      : `<div class="sim" id="psim"><img src="${thumbOf(v)}"><div class="lb">${PL.linkOnly ? `Diese URL ist eine Webseite, keine Videodatei.<div class="sp8"></div><button class="btn sm pri" onclick="closePlayer();browseTo('${esc(src)}')">${ic('globe', 14)}Im Browser öffnen</button>` : 'Beispielmedium · simulierte Wiedergabe'}</div></div>`}
+      ${PL.mode === 'file' ? `<video id="pv" playsinline webkit-playsinline preload="auto" src="${esc(src)}"></video>`
+      : PL.mode === 'embed' ? `<iframe class="pembed" src="${esc(embedUrl(src))}" allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`
+      : PL.mode === 'web' ? card('Webseite, keine Videodatei', 'Diese Adresse führt zu einer Webseite. Öffne sie im Browser oder verknüpfe eine eigene Videodatei.', `<button class="btn pri" onclick="closePlayer();browseTo('${esc(src)}')">${ic('globe', 16)}Im Browser öffnen</button><button class="btn" onclick="attachFile('${v.id}')">${ic('upload', 16)}Datei verknüpfen</button>`)
+      : card(v.fileId ? 'Datei nicht gefunden' : 'Keine Videoquelle', v.fileId ? 'Die importierte Datei ist auf diesem Gerät nicht mehr vorhanden (z. B. nach einer Wiederherstellung auf einem anderen Gerät).' : 'Für diesen Eintrag ist weder eine Datei noch eine Video-URL hinterlegt.', `<button class="btn pri" onclick="attachFile('${v.id}')">${ic('upload', 16)}Datei wählen</button><button class="btn" onclick="closePlayer();editVideo('${v.id}')">${ic('link', 16)}URL eintragen</button>`)}
     </div>
     <div id="psub" class="subs hidden"></div>
-    <div class="pc" id="pc"></div>`;
+    <div class="pc ${PL.real ? '' : 'lite'}" id="pc"></div>`;
   if (PL.real) {
     const vd = $('#pv'); PL.el = vd;
     vd.playbackRate = PL.rate; vd.volume = PL.vol;
-    vd.onloadedmetadata = () => { PL.dur = vd.duration || PL.dur; if (!v.duration && vd.duration) { v.duration = Math.round(vd.duration); save(); } if (PL.cur && PL.cur < vd.duration - 1) vd.currentTime = PL.cur; drawControls(); };
+    vd.onloadedmetadata = () => { PL.dur = isFinite(vd.duration) ? vd.duration : PL.dur; if (!v.duration && isFinite(vd.duration)) { v.duration = Math.round(vd.duration); save(); } if (PL.cur && PL.cur < vd.duration - 1) vd.currentTime = PL.cur; drawControls(); };
     vd.ontimeupdate = () => { PL.cur = vd.currentTime; tickUI(); };
     vd.onplay = () => { PL.playing = true; drawControls(); autoHide(); };
     vd.onpause = () => { PL.playing = false; drawControls(); persistPos(); };
     vd.onended = onEnded;
-    vd.onerror = () => toast('Format wird nicht unterstützt', 'x');
+    vd.onerror = () => toast(v.fileId ? 'Format wird auf diesem Gerät nicht unterstützt' : 'Video konnte nicht geladen werden', 'x');
     vd.play().catch(() => { PL.playing = false; drawControls(); });
-  } else { PL.el = null; PL.playing = !PL.linkOnly; startTick(); }
+  } else { PL.el = null; PL.playing = false; }
   drawControls(); bindGestures(); autoHide();
   if ('mediaSession' in navigator) { try { navigator.mediaSession.metadata = new MediaMetadata({ title: S.settings.discreet ? appName() : v.title }); navigator.mediaSession.setActionHandler('nexttrack', () => nextTrack(1)); navigator.mediaSession.setActionHandler('previoustrack', () => nextTrack(-1)); } catch { } }
 }
-let simT = null, lastTs = 0;
-function startTick() { stopTick(); lastTs = performance.now(); simT = setInterval(() => { const t = performance.now(); if (PL?.playing && !PL.real) { PL.cur += (t - lastTs) / 1000 * PL.rate; if (PL.cur >= PL.dur) { PL.cur = PL.dur; onEnded(); } tickUI(); } lastTs = t; }, 250); }
-function stopTick() { clearInterval(simT); simT = null; }
 let lastPersist = 0;
 function tickUI() {
   const sc = $('#pscrub'); if (sc && !PL.scrubbing) { sc.value = PL.cur; sc.style.setProperty('--p', (PL.dur ? PL.cur / PL.dur * 100 : 0) + '%'); }
   const t1 = $('#pt1'), t2 = $('#pt2'); if (t1) t1.textContent = fmtT(PL.cur); if (t2) t2.textContent = '-' + fmtT(PL.dur - PL.cur);
-  const sim = $('#psim'); if (sim) sim.classList.toggle('play', !!PL.playing);
   // Untertitel
   const v = V(PL.id), sb = $('#psub');
   if (sb) { const cue = PL.subsOn && v?.subs ? v.subs.find(c => PL.cur >= c.s && PL.cur <= c.e) : null; sb.classList.toggle('hidden', !cue); if (cue) sb.textContent = cue.text; }
   if (now() - lastPersist > 3000) persistPos();
 }
-function persistPos() { if (!PL) return; lastPersist = now(); const v = V(PL.id); if (!v) return; v.progress = Math.floor(PL.cur); if (!v.duration && PL.dur) v.duration = Math.round(PL.dur); v.lastViewed = now(); save(); }
+function persistPos() { if (!PL || !PL.real) return; lastPersist = now(); const v = V(PL.id); if (!v) return; v.progress = Math.floor(PL.cur); if (!v.duration && PL.dur) v.duration = Math.round(PL.dur); v.lastViewed = now(); save(); }
 function onEnded() {
   persistPos();
   if (PL.loop === 'one') return seekTo(0, true);
   if (PL.qi < PL.queue.length - 1 || PL.loop === 'all' || PL.shuffle) return nextTrack(1);
-  PL.playing = false; if (PL.el) PL.el.pause(); drawControls(); showControls();
+  PL.playing = false; PL.el?.pause(); drawControls(); showControls();
 }
 function nextTrack(d) {
   persistPos(); const n = PL.queue.length;
@@ -73,9 +74,9 @@ function nextTrack(d) {
   else { PL.qi += d; if (PL.qi >= n) PL.qi = PL.loop === 'all' ? 0 : n - 1; if (PL.qi < 0) PL.qi = 0; }
   loadCurrent(0);
 }
-function togglePlay() { if (PL.linkOnly) return; if (PL.real) { PL.el.paused ? PL.el.play() : PL.el.pause(); } else { PL.playing = !PL.playing; if (PL.cur >= PL.dur) PL.cur = 0; if (!PL.playing) persistPos(); drawControls(); autoHide(); } }
-function seekTo(t, play) { t = Math.max(0, Math.min(PL.dur || 0, t)); PL.cur = t; if (PL.real) { PL.el.currentTime = t; if (play) PL.el.play(); } else if (play) PL.playing = true; tickUI(); }
-function seekBy(d) { seekTo(PL.cur + d); fx(d); }
+function togglePlay() { if (!PL.real) return; PL.el.paused ? PL.el.play() : PL.el.pause(); }
+function seekTo(t, play) { if (!PL.real) return; t = Math.max(0, Math.min(PL.dur || 0, t)); PL.cur = t; PL.el.currentTime = t; if (play) PL.el.play(); tickUI(); }
+function seekBy(d) { if (!PL.real) return; seekTo(PL.cur + d); fx(d); }
 function fx(d) { const st = $('#pstage'); if (!st) return; const e = document.createElement('div'); e.className = 'seekfx'; e.style[d < 0 ? 'left' : 'right'] = '12%'; e.innerHTML = ic(d < 0 ? 'back10' : 'fwd10', 22) + `<span>${d > 0 ? '+' : ''}${d}s</span>`; e.style.flexDirection = 'column'; st.appendChild(e); setTimeout(() => e.remove(), 600); }
 function cycleRate() { const r = [0.5, 0.75, 1, 1.25, 1.5, 2]; PL.rate = r[(r.indexOf(PL.rate) + 1) % r.length]; if (PL.el) PL.el.playbackRate = PL.rate; drawControls(); }
 function setVol(x) { PL.vol = +x; PL.muted = PL.vol === 0; if (PL.el) { PL.el.volume = PL.vol; PL.el.muted = PL.muted; } const b = $('#pvolb'); if (b) b.innerHTML = ic(PL.muted ? 'mute' : 'vol', 18); }
@@ -113,6 +114,13 @@ function parseSubs(t) {
 function drawControls() {
   const pc = $('#pc'); if (!pc || !PL) return; const v = V(PL.id); if (!v) return;
   const nxt = PL.queue.length > 1;
+  if (!PL.real) {
+    pc.innerHTML = `<div class="pc-top"><button class="ib" onclick="closePlayer()">${ic('down', 22)}</button><div class="tt"><b>${esc(v.title)}</b><span>${esc(perfNames(v) || v.source || (PL.mode === 'embed' ? host(v.src) : ''))}${nxt ? ` · ${PL.qi + 1}/${PL.queue.length}` : ''}</span></div>
+      ${nxt ? `<button class="ib" onclick="nextTrack(-1)">${ic('prev', 18)}</button><button class="ib" onclick="nextTrack(1)">${ic('next', 18)}</button>` : ''}
+      ${PL.mode === 'embed' ? `<button class="ib" onclick="window.open('${esc(v.src)}','_blank','noopener')" title="Extern öffnen">${ic('ext', 18)}</button>` : ''}
+      <button class="ib ${v.fav ? 'on' : ''}" onclick="V('${v.id}').fav=!V('${v.id}').fav;save();drawControls()">${ic('heart', 17, v.fav ? 'fill="currentColor"' : '')}</button></div>`;
+    return;
+  }
   pc.innerHTML = `<div class="pc-top"><button class="ib" onclick="closePlayer()">${ic('down', 22)}</button><div class="tt"><b>${esc(v.title)}</b><span>${esc(perfNames(v) || v.source || '')}${nxt ? ` · ${PL.qi + 1}/${PL.queue.length}` : ''}</span></div>
       <button class="ib ${PL.panel ? 'on' : ''}" onclick="togglePanel('queue')">${ic('queue', 18)}</button><button class="ib" onclick="togglePip()">${ic('pip', 18)}</button><button class="ib" onclick="toggleFS()">${ic('max', 18)}</button></div>
     <div class="pc-mid">${nxt ? `<button class="sk" onclick="nextTrack(-1)">${ic('prev', 26)}</button>` : ''}<button class="sk" onclick="seekBy(-10)">${ic('back10', 30)}<em>10</em></button>
@@ -153,6 +161,7 @@ function bindGestures() {
   const pl = $('#player'); let t0 = null, lastTap = 0, tapT = null;
   const pc = $('#pc');
   const handleTap = (x) => {
+    if (!PL?.real) return;
     const w = innerWidth; const n = now();
     if (n - lastTap < 280) { clearTimeout(tapT); if (x < w * .35) seekBy(-10); else if (x > w * .65) seekBy(10); else toggleFS(); lastTap = 0; return; }
     lastTap = n; tapT = setTimeout(() => { const off = pc.classList.contains('off'); if (off) autoHide(); else { pc.classList.add('off'); } }, 280);
@@ -167,8 +176,8 @@ function bindGestures() {
   pl.onmousemove = () => autoHide();
 }
 function closePlayer() {
-  if (!PL) return; persistPos();
+  if (!PL) return; persistPos(); clearTimeout(hideT);
   if (document.fullscreenElement) document.exitFullscreen?.().catch(() => { });
   if (PL.el) { const e = PL.el; e.onpause = e.ontimeupdate = e.onplay = e.onended = e.onerror = e.onloadedmetadata = null; e.pause(); PL.el.removeAttribute('src'); PL.el.load(); }
-  stopTick(); PL = null; $('#player')?.remove(); render();
+  PL = null; $('#player')?.remove(); render();
 }
